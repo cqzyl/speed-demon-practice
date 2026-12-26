@@ -1,0 +1,72 @@
+name: Speed Demon L2 practice check (zero local Docker)
+
+# Copy this folder into an INDEPENDENT PUBLIC practice repo (never the 2027 car repo).
+# ubuntu-24.04 GitHub-hosted runners ship Docker 28.0.4; no local Docker required.
+# 2027-01-27: reconcile track names / generator args / allowlist with the final harness.
+on:
+  workflow_dispatch:
+    inputs:
+      track:
+        description: 'Track: a / b / c / d'
+        required: true
+        default: 'a'
+        type: choice
+        options: [a, b, c, d]
+      scale:
+        description: 'Dataset scale'
+        required: true
+        default: 'sample'
+        type: choice
+        options: [tiny, sample, full]
+      seed:
+        description: 'Generator seed'
+        required: true
+        default: '1'
+      expected:
+        description: 'Expected output sha256 (blank on first run to capture baseline)'
+        required: false
+        default: ''
+
+jobs:
+  l1-prototype:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Generate seed-1 tiny and sample data for L1 gate
+        run: |
+          python3 generators/a_ingest.py --seed 1 --scale tiny --out .data/a/tiny-seed1
+          python3 generators/a_ingest.py --seed 1 --scale sample --out .data/a/sample-seed1
+      - name: Byte-exact reference vs L1 prototype
+        run: python3 -m unittest discover -s tests -v
+
+  l2-board-equivalent:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Resolve track -> official generator (explicit, no glob)
+        id: map
+        shell: bash
+        run: |
+          case "${{ inputs.track }}" in
+            a) echo "gen=a_ingest.py" >> "$GITHUB_OUTPUT" ;;
+            b) echo "gen=b_index.py" >> "$GITHUB_OUTPUT" ;;
+            c) echo "gen=c_join.py" >> "$GITHUB_OUTPUT" ;;
+            d) echo "gen=d_traverse.py" >> "$GITHUB_OUTPUT" ;;
+            *) echo "Unknown track" >&2; exit 1 ;;
+          esac
+      - name: Generate data with pinned Python 3.13 image
+        run: |
+          docker run --rm -v "$PWD:/w" -w /w python:3.13-slim \
+            python3 "generators/${{ steps.map.outputs.gen }}" \
+            --seed "${{ inputs.seed }}" --scale "${{ inputs.scale }}" \
+            --out "data/${{ inputs.track }}"
+      - name: Board-equivalent build and run (official check.py)
+        shell: bash
+        run: |
+          if [ -n "${{ inputs.expected }}" ]; then
+            python3 check.py "${{ inputs.track }}" --data "data/${{ inputs.track }}" \
+              --expected "${{ inputs.expected }}"
+          else
+            python3 check.py "${{ inputs.track }}" --data "data/${{ inputs.track }}"
+          fi
