@@ -56,4 +56,5 @@ python3 -m unittest discover -s tests -v      # 5/5 PASS
 - **`--expected` 回归守卫实测**：run 51953593534 传入 A 轨基线 → `completed / success`。
 - **B/C/D 轨 L1 原型**：`l1/b_index_fast.py`（原地集合运算 + 短语 token 缓存 + `heapq.nsmallest`）、`l1/c_join_fast.py`（手写 ASCII 数值解析 + 扁平累加器，保留 `csv.reader` 处理 hostile CSV）、`l1/d_traverse_fast.py`（generation stamp 复用距离数组）。`tests/test_l1_all.py` 覆盖四轨 tiny/sample 逐字节比对与边界用例，**本地 14/14 PASS**（含与上述四条 CI 基线 sha256 一致断言）。
 - **CI 工作流更新**：L1 job 生成四轨 tiny+sample 数据并跑全部 14 测试；L2 job 在 `seed=1 & scale=sample` 时自动套用对应轨基线 `--expected` 守卫（也支持手动指定）。
-- **仍未验证**：更新后 CI 全量复跑、2027-01-27 定稿 harness/36 语言镜像/真实赛道规格、报名资格、成绩与收款通道——按边界如实标注，不声称已通过。
+- **在线全量复跑（run 51954425899，commit b4b5755）**：`l1-prototype` **14/14 PASS（16.78s）**；`l2-board-equivalent` 白名单校验通过、`--network=none` 镜像 118 MB、`distances.txt sha256 a4c76ed0…`、`PASS the output matches the expected sha256`。四轨 L1 原型 + 在线 CI 守卫闭环已实测。
+- **仍未验证**：2027-01-27 定稿 harness/36 语言镜像/真实赛道规格、报名资格、比赛成绩与收款通道——按边界如实标注，不声称已通过。
