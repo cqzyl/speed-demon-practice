@@ -32,10 +32,16 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - name: Generate seed-1 tiny and sample data for L1 gate
+      - name: Generate seed-1 tiny and sample data for all four tracks
         run: |
           python3 generators/a_ingest.py --seed 1 --scale tiny --out .data/a/tiny-seed1
           python3 generators/a_ingest.py --seed 1 --scale sample --out .data/a/sample-seed1
+          python3 generators/b_index.py --seed 1 --scale tiny --out .data/b/tiny-seed1
+          python3 generators/b_index.py --seed 1 --scale sample --out .data/b/sample-seed1
+          python3 generators/c_join.py --seed 1 --scale tiny --out .data/c/tiny-seed1
+          python3 generators/c_join.py --seed 1 --scale sample --out .data/c/sample-seed1
+          python3 generators/d_traverse.py --seed 1 --scale tiny --out .data/d/tiny-seed1
+          python3 generators/d_traverse.py --seed 1 --scale sample --out .data/d/sample-seed1
       - name: Byte-exact reference vs L1 prototype
         run: python3 -m unittest discover -s tests -v
 
@@ -61,12 +67,28 @@ jobs:
             python3 "generators/${{ steps.map.outputs.gen }}" \
             --seed "${{ inputs.seed }}" --scale "${{ inputs.scale }}" \
             --out "data/${{ inputs.track }}"
-      - name: Board-equivalent build and run (official check.py)
+      - name: Resolve expected sha256 (seed-1 sample baselines captured 2026-12-26)
+        id: baseline
         shell: bash
         run: |
           if [ -n "${{ inputs.expected }}" ]; then
+            echo "exp=${{ inputs.expected }}" >> "$GITHUB_OUTPUT"
+          elif [ "${{ inputs.seed }}" = "1" ] && [ "${{ inputs.scale }}" = "sample" ]; then
+            case "${{ inputs.track }}" in
+              a) echo "exp=ca6311bbeb536fa55d85265bf6fd3d24cc9586f13de1ac73bd2a23ac3893aac3" >> "$GITHUB_OUTPUT" ;;
+              b) echo "exp=eeeec1e9319da98a6f3c664c78f93e7078fd603c25c2bb3027174e81e3638a8f" >> "$GITHUB_OUTPUT" ;;
+              c) echo "exp=9035fed36823232dd41ae2d1b9d6d21aa7c73f49d8e95647e953a89d5ebe9a66" >> "$GITHUB_OUTPUT" ;;
+              d) echo "exp=a4c76ed030bc7e365db33191f6cf74708fba7f25eb48d64c8c4279f2e57046a0" >> "$GITHUB_OUTPUT" ;;
+            esac
+          else
+            echo "exp=" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Board-equivalent build and run (official check.py)
+        shell: bash
+        run: |
+          if [ -n "${{ steps.baseline.outputs.exp }}" ]; then
             python3 check.py "${{ inputs.track }}" --data "data/${{ inputs.track }}" \
-              --expected "${{ inputs.expected }}"
+              --expected "${{ steps.baseline.outputs.exp }}"
           else
             python3 check.py "${{ inputs.track }}" --data "data/${{ inputs.track }}"
           fi
