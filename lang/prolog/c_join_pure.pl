@@ -173,7 +173,9 @@ read_q_body([34|T], Acc, Field, Rest) :- !,
 read_q_body([C|T], Acc, Field, Rest) :-
     read_q_body(T, [C|Acc], Field, Rest).
 
-read_unq([44|T], Acc, Acc, T) :- !.
+% Leave the comma in Rest so expect_comma/2 handles the separator uniformly
+% for both quoted and unquoted fields.
+read_unq([44|T], Acc, Acc, [44|T]) :- !.
 read_unq([10|T], Acc, Acc, [10|T]) :- !.
 read_unq([13|T], Acc, Acc, [13|T]) :- !.
 read_unq([], Acc, Acc, []) :- !.
