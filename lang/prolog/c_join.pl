@@ -68,7 +68,6 @@ new_acc(Acc) :-
     nb_setarg(6, Acc, 0), nb_setarg(7, Acc, 0).
 
 skip_bom(S, Len, I0, I) :-
-    I0 =:= 1,
     I1 is I0 + 1,
     I2 is I0 + 2,
     I2 =< Len,
@@ -96,7 +95,8 @@ skip_header(S, Len, I, Out) :-
 process_records(S, Len, I0, Regions, A0, A) :-
     ( I0 > Len -> A = A0
     ; nb_setval(pc_rec, I0),
-      scan_record(S, Len, I0, 0, [], [], Fields, I2),
+      skip_bom(S, Len, I0, I1),
+      scan_record(S, Len, I1, 0, [], [], Fields, I2),
       Fields = [IdS, NameS, NoteS, RidS, AmtS],
       number_string(Id, IdS),
       number_string(Rid, RidS),
