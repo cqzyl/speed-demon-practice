@@ -258,11 +258,7 @@ BEGIN
       OD
     END;
     ndocs +:= 1;
-    IF ndocs MOD 5000 = 0 THEN
-      sweep heap;
-      print(("::warning::STAGE docs=", whole(ndocs,0), " terms=", whole(nterms,0),
-             " corp=", whole(corpuse,0), " pairs=", whole(ndocterms,0), newline))
-    FI
+    IF ndocs MOD 5000 = 0 THEN sweep heap FI
   OD;
   eof docs:
   close(fin);
@@ -315,8 +311,6 @@ BEGIN
   eof docs2:
     close(fin2);
     sweep heap;
-    print(("::warning::STAGE index_ready terms=", whole(nterms,0),
-           " pairs=", whole(ndocterms,0), newline));
     BEGIN
     FILE qin, fout;
     IF open(qin, queries path, stand in channel) /= 0 THEN
@@ -333,10 +327,7 @@ BEGIN
     on logical file end(qin, (REF FILE f) BOOL: GOTO eof queries);
     DO
       qno +:= 1;
-      IF qno MOD 1000 = 0 THEN
-        sweep heap;
-        print(("::warning::STAGE queries=", whole(qno,0), newline))
-      FI;
+      IF qno MOD 1000 = 0 THEN sweep heap FI;
       STRING line;
       get(qin, (line, newline));
       INT first sp := 0;

@@ -23,8 +23,6 @@ main :-
     ).
 
 main_body :-
-    get_time(T0),
-    nb_setval(pure_t0, T0),
     current_prolog_flag(argv, [DataDir, OutDir]),
     !,
     atom_concat(DataDir, '/regions.csv', RegionsPath),
@@ -32,12 +30,8 @@ main_body :-
     atom_concat(OutDir, '/aggregates.txt', OutPath),
     load_regions(RegionsPath, Regions),
     assoc_to_list(Regions, RegionPairs),
-    length(RegionPairs, NR),
-    format(user_error, 'STAGE_PURE regions=~w~n', [NR]),
     read_file_to_string(RecordsPath, Buf, [encoding(octet)]),
     string_codes(Buf, Codes),
-    length(Codes, Len),
-    format(user_error, 'STAGE_PURE buf=~w~n', [Len]),
     TblSize = 65536,
     functor(CtryTbl, ctry, TblSize),
     init_nil(TblSize, CtryTbl),
@@ -45,18 +39,14 @@ main_body :-
     functor(SeenTbl, seen, SeenSize),
     init_nil(SeenSize, SeenTbl),
     strip_bom(Codes, C0),
-    parse_records(C0, true, Regions, CtryTbl, SeenTbl, SeenSize, 0, NRec),
-    get_time(T1), D1 is T1 - T0,
-    format(user_error, 'STAGE_PURE records=~w processed in ~2f s~n', [NRec, D1]),
+    parse_records(C0, true, Regions, CtryTbl, SeenTbl, SeenSize, 0, _NRec),
     collect_countries(TblSize, CtryTbl, 1, [], Pairs0),
     keysort(Pairs0, Pairs),
     setup_call_cleanup(
         open(OutPath, write, Out, [encoding(octet)]),
         forall(member(Key-Acc, Pairs), emit_line(Out, Key, Acc)),
         close(Out)
-    ),
-    get_time(T2), D2 is T2 - T0,
-    format(user_error, 'STAGE_PURE done in ~2f s~n', [D2]).
+    ).
 
 load_regions(Path, Regions) :-
     read_file_to_string(Path, S, [encoding(octet)]),
@@ -127,11 +117,6 @@ parse_records(Codes0, IsHeader, Regions, CtryTbl, SeenTbl, SeenSize, N0, N) :-
             halt(6)
         ),
         N1 is N0 + 1,
-        ( N1 mod 25000 =:= 0
-        -> nb_getval(pure_t0, T0), get_time(T), Elapsed is T - T0,
-           format(user_error, 'STAGE_PURE progress=~w elapsed=~2f~n', [N1, Elapsed])
-        ;  true
-        ),
         parse_records(Rest, false, Regions, CtryTbl, SeenTbl, SeenSize, N1, N)
     ).
 
