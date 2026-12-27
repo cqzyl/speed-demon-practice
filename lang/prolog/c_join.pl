@@ -148,15 +148,19 @@ scan_record(S, Len, I, Mode, Cur, FRev, Fields, NextI) :-
         ( Mode =:= 1 -> throw(error(csv_parse(unclosed_quote), _))
         ; finish_at_eof(Cur, FRev, Fields), NextI is Len + 1 )
     ;   string_code(I, S, C),
-        ( C =:= 10 ; C =:= 13 ),
-        ( Mode =:= 0 ; Mode =:= 2 ; Mode =:= 3 )
-    ->  push_field(Cur, FRev, FRev1),
-        reverse(FRev1, Fields),
-        I1 is I + 1,
-        ( C =:= 13, I1 < Len, string_code(I1, S, 10) -> NextI is I1 + 1 ; NextI = I1 )
-    ;   step(Mode, C, I, S, Cur, FRev, Mode1, Cur1, FRev1),
-        I1 is I + 1,
-        scan_record(S, Len, I1, Mode1, Cur1, FRev1, Fields, NextI)
+        (   ( C =:= 10 ; C =:= 13 ),
+            ( Mode =:= 0 ; Mode =:= 2 ; Mode =:= 3 )
+        ->  push_field(Cur, FRev, FRev1),
+            reverse(FRev1, Fields),
+            I1 is I + 1,
+            ( C =:= 13, I1 =< Len, string_code(I1, S, 10)
+            ->  NextI is I1 + 1
+            ;   NextI = I1
+            )
+        ;   step(Mode, C, I, S, Cur, FRev, Mode1, Cur1, FRev1),
+            I1 is I + 1,
+            scan_record(S, Len, I1, Mode1, Cur1, FRev1, Fields, NextI)
+        )
     ).
 
 finish_at_eof(Cur, FRev, Fields) :-
