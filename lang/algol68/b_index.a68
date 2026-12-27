@@ -16,8 +16,8 @@
 # Toolchain note (2026-12-27): practice-repo artefact only. The 2027 race #
 # images are published 2027-01-27; never push this to the 2027 car repo. #
 
-INT hsize = 1048583, maxterms = 400000, maxpost = 3200000, maxdocs = 30000;
-INT maxcorp = 28000000, maxtok = 2048, maxpool = 2600000;
+INT hsize = 1048583, maxterms = 400000, maxpost = 3600000, maxdocs = 30000;
+INT maxcorp = 28000000, maxtok = 2048, maxpool = 4500000;
 
 [1 : hsize] INT htab;
 [1 : maxterms] INT k1, nameoff, namelen, tcnt, toff, tfill, tseen;
@@ -177,13 +177,13 @@ PROC get postings at = (STRING s, INT off, INT len, REF []INT buf) INT:
 
 # Scan token spans of the corpus range without allocating any STRING slice. #
 PROC scan spans c = (INT from, INT to, REF []INT ts, REF []INT te) INT:
-  ( INT start := 0, n := 0;
+  ( INT cstart := 0, n := 0;
     FOR i FROM from TO to + 1 DO
       BOOL tok := FALSE;
       IF i <= to THEN tok := is token code(lower code(ABS corpus[i])) FI;
-      IF tok AND start = 0 THEN start := i
-      ELIF NOT tok AND start /= 0 THEN
-        n +:= 1; ts[n] := start; te[n] := i - 1; start := 0
+      IF tok AND cstart = 0 THEN cstart := i
+      ELIF NOT tok AND cstart /= 0 THEN
+        n +:= 1; ts[n] := cstart; te[n] := i - 1; cstart := 0
       FI
     OD;
     n
