@@ -18,6 +18,7 @@ during the race" risk ahead of that date.
 | Path | What it is |
 |---|---|
 | `lang/perl/a_ingest.pl` | Track A (Ingest) port in stock Perl (no XS, no C modules), expected to match the official naive reference byte-for-byte |
+| `lang/tcl/a_ingest.tcl` | Track A (Ingest) port in stock Tcl (core only), byte-exact gate added to `.github/workflows/toolchain.yml` as `tcl-track-a`; **code committed locally `7767bef`, push + CI receipt pending network recovery** |
 | `lang/tcl/smoke.tcl` | Tcl smoke: open a `requests.log` line, split fields, print tclsh version |
 | `lang/prolog/smoke.pl` | SWI-Prolog smoke: `current_prolog_flag(version, V)`, read + split first line, print |
 | `lang/algol68/smoke.a68` | Algol 68 Genie smoke: `print(("algol68g smoke ok", newline))` |
@@ -41,7 +42,11 @@ during the race" risk ahead of that date.
 - 2027 race images are **pinned, built from source, from-scratch** images published
   2027-01-27. The distro packages installed here are stand-ins to prove the language
   code and I/O work — not the race runtimes and not the race timing baseline.
-- Only **Perl** has a real Track A port. Tcl, SWI-Prolog and Algol 68 have smoke only;
+- **Tcl Track A** (`lang/tcl/a_ingest.tcl`) and its `tcl-track-a` byte-exact CI job
+  are implemented and committed locally (`7767bef`), but **not pushed and not run**:
+  github.com:443 was unreachable on both direct and proxy paths at 2026-12-27 11:2x.
+  No Tcl interpreter exists on this Windows host, so there is no local execution receipt.
+- Only **Perl** has a verified Track A port. SWI-Prolog and Algol 68 have smoke only;
   their Track A ports are the next step.
 - No memory or timing numbers, no `check.py` container run for these languages yet
   (2026 allowlist has no image for them; Dockerfile + `check.py` re-run is deferred to
@@ -50,8 +55,9 @@ during the race" risk ahead of that date.
 
 ## Next
 
-1. Port Track A to Tcl (pure Tcl, `lsort -integer`, dict/array grouping) and add it to
-   `perl-track-a`-style byte-exact gate.
+1. Once github.com is reachable: `git push origin main` (commit `7767bef` already
+   local), then verify `tcl-track-a` tiny+sample sha256 against the Perl/reference
+   gate (`c24fa507…` / `ca6311bb…`).
 2. Port Track A to SWI-Prolog and Algol 68 Genie; keep the tiny+sample sha gate.
 3. 2027-01-27: reconcile runtimes/rules with the published harness, re-baseline on the
    official images, then move to Tracks B/C/D.
