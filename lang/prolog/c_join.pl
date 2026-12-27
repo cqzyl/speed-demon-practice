@@ -143,16 +143,6 @@ consume(_Buf, Regions, CtryTbl, SeenTbl, SeenSize, Sub, N0, N) :-
     number_string(Id, IdS),
     number_string(Rid, RidS),
     parse_cents(AmtS, Cents),
-    ( ( string_code(1, IdRaw, C1), C1 > 127 )
-    -> format(user_error, 'STAGE_PC rawbom=~w idraw=~w id=~w rid=~w cents=~w~n',
-              [N0, IdRaw, Id, Rid, Cents])
-    ;  true
-    ),
-    ( memberchk(Id, [30, 585, 813, 878, 1033, 1168])
-    -> format(user_error, 'STAGE_PC bomid=~w idraw=~w rid=~w cents=~w~n',
-              [N0, IdRaw, Rid, Cents])
-    ;  true
-    ),
     ( get_assoc(Rid, Regions, Country) -> true ; Country = "_UNMATCHED" ),
     term_hash(Country, CH),
     CIdx is (CH mod 65536) + 1,
@@ -215,7 +205,8 @@ unescape_codes([C|T], [C|R]) :- unescape_codes(T, R).
 
 strip_bom_field(S, Out) :-
     ( string_code(1, S, 239), string_code(2, S, 187), string_code(3, S, 191)
-    -> sub_string(S, 3, _, _, Out)
+    -> string_length(S, SL), RestLen is SL - 3,
+       sub_string(S, 3, RestLen, 0, Out)
     ;   Out = S
     ).
 
