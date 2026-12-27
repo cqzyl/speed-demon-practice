@@ -170,6 +170,15 @@ to the official naive reference on seed-1 tiny and seed-1 sample:
   memory bounds and runtime speed on the 2027 pinned images are unmeasured.
   **20/20 gates pass tiny+sample byte-exact** (run `52122570743` / commit
   `5a50e58`); SWI-Prolog Track C sample completes in 6.33 s.
+- **Compliance risk (found 2026-12-27 21:12 rule-drift check)**: official 2027
+  rules state `Prolog: SWI-Prolog. Banned: other Prologs, foreign libraries`.
+  `lang/prolog/c_join.pl` uses `library(pcre)` (`pcre4pl.so`, a C foreign
+  library), so the 20/20 CI receipt is valid on `swi-prolog-nox` on
+  ubuntu-24.04 but **not a guarantee of 2027 race eligibility**: the official
+  pinned image may omit `pcre4pl` and/or treat it as a banned foreign library.
+  The other 19 gates use no foreign library. 01-27 reconciliation must re-check
+  the official Prolog image and, if pcre is unavailable/banned, replace Track C
+  with a pure-Prolog parser or switch the language for that track.
 
 ## Next
 
