@@ -25,8 +25,10 @@ main_body :-
     read_file_to_string(RecordsPath, Buf, [encoding(octet)]),
     string_length(Buf, Len),
     format(user_error, 'STAGE_PC buf=~w~n', [Len]),
+    skip_bom(Buf, Len, 1, AfterBom),
+    skip_header(Buf, Len, AfterBom, Start),
     empty_assoc(Empty),
-    process_records(Buf, Len, 1, Regions, Empty, Aggs),
+    process_records(Buf, Len, Start, Regions, Empty, Aggs),
     format(user_error, 'STAGE_PC processed~n', []),
     assoc_to_list(Aggs, Pairs),
     setup_call_cleanup(
@@ -68,10 +70,23 @@ skip_bom(S, Len, I0, I) :-
     I is I0 + 3.
 skip_bom(_, _, I, I).
 
+skip_header(S, Len, I, Out) :-
+    ( I > Len ->
+        Out is Len + 1
+    ;   string_code(I, S, C),
+        ( C =:= 10 ->
+            Out is I + 1
+        ;   I1 is I + 1,
+            ( C =:= 13, I1 =< Len, string_code(I1, S, 10) ->
+                Out is I1 + 1
+            ;   skip_header(S, Len, I1, Out)
+            )
+        )
+    ).
+
 process_records(S, Len, I0, Regions, A0, A) :-
     ( I0 > Len -> A = A0
-    ; skip_bom(S, Len, I0, I1),
-      scan_record(S, Len, I1, 0, [], [], Fields, I2),
+    ; scan_record(S, Len, I0, 0, [], [], Fields, I2),
       Fields = [IdS, NameS, NoteS, RidS, AmtS],
       number_string(Id, IdS),
       number_string(Rid, RidS),

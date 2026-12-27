@@ -154,9 +154,9 @@ loop(HN0, Gen, T, Head, To, Wt, Nxt, Dist, GenArr, HD, HU, _, Ans) :-
             Ans = D
         ;   arg(UIdx, Head, EI),
             scan_edges(EI, D, Gen, To, Wt, Nxt, Dist, GenArr, HD, HU, HN1, HN2),
-            loop(HN2, Gen, T, Head, To, Wt, Nxt, Dist, GenArr, HD, HU, 0, Ans)
+            loop(HN2, Gen, T, Head, To, Wt, Nxt, Dist, GenArr, HD, HU, -1, Ans)
         )
-    ;   loop(HN1, Gen, T, Head, To, Wt, Nxt, Dist, GenArr, HD, HU, 0, Ans)
+    ;   loop(HN1, Gen, T, Head, To, Wt, Nxt, Dist, GenArr, HD, HU, -1, Ans)
     ).
 
 scan_edges(EI, _, _, _, _, _, _, _, _, _, HN, HN) :-
