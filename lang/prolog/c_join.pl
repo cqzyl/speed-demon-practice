@@ -61,6 +61,7 @@ main_body :-
     format(user_error, 'STAGE_PC records=~w processed in ~2f s~n', [NRec, D1]),
     collect_countries(TblSize, CtryTbl, 1, [], Pairs0),
     keysort(Pairs0, Pairs),
+    nb_setval(pc_line, 0),
     setup_call_cleanup(
         open(OutPath, write, Out, [encoding(octet)]),
         forall(member(Key-Acc, Pairs), emit_line(Out, Key, Acc)),
@@ -237,5 +238,8 @@ emit_line(Out, Key, Acc) :-
     arg(4, Acc, Mn), arg(5, Acc, Mx), arg(6, Acc, Nd), arg(7, Acc, NB),
     arg(8, Acc, NT),
     fmt_cents(AmtSum, AS), fmt_cents(Mn, MS), fmt_cents(Mx, XS),
-    format(Out, '~w ~d ~d ~w ~w ~w ~d ~d ~d~n',
-           [Key, Cnt, IdSum, AS, MS, XS, Nd, NB, NT]).
+    format(string(Line), '~w ~d ~d ~w ~w ~w ~d ~d ~d~n',
+           [Key, Cnt, IdSum, AS, MS, XS, Nd, NB, NT]),
+    nb_getval(pc_line, L0), L is L0 + 1, nb_setval(pc_line, L),
+    ( L =< 3 -> format(user_error, 'STAGE_PC out~w=~w~n', [L, Line]) ; true ),
+    format(Out, '~w', [Line]).
