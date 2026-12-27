@@ -1,4 +1,4 @@
-name: Four-language toolchain smoke + Track A gates + Perl/Tcl Track B
+name: Four-language toolchain smoke + Track A gates + Perl/Tcl/Prolog Track B
 
 # 2027 race images (Perl / SWI-Prolog / Algol 68 Genie / Tcl) are built from source
 # and published 2027-01-27. Until then this workflow verifies the practice toolchain
@@ -250,5 +250,45 @@ jobs:
           cat .out/diag_b.txt
           if [ "$rc" -ne 0 ]; then
             tail -20 .out/diag_b.txt | cut -c1-280 | while IFS= read -r line; do echo "::error::$line"; done
+            exit "$rc"
+          fi
+
+  prolog-track-b:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install SWI-Prolog
+        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends swi-prolog-nox
+      - name: Generate seed-1 tiny and sample Track B data
+        run: |
+          python3 generators/b_index.py --seed 1 --scale tiny --out .data/b/tiny-seed1
+          python3 generators/b_index.py --seed 1 --scale sample --out .data/b/sample-seed1
+      - name: Official reference vs SWI-Prolog (byte-exact)
+        shell: bash
+        run: |
+          swipl --version
+          python3 -c "import sys; sys.path.insert(0,'track-b'); import b_index; b_index.main('.data/b/tiny-seed1','.out/ref_b_tiny'); b_index.main('.data/b/sample-seed1','.out/ref_b_sample')"
+          mkdir -p .out/prolog_b_tiny .out/prolog_b_sample
+          set +e
+          (
+            set -euo pipefail
+            echo "=== TINY ==="
+            time swipl -q -f lang/prolog/b_index.pl -g main -t halt -- .data/b/tiny-seed1 .out/prolog_b_tiny
+            echo "=== SAMPLE ==="
+            time swipl -q -f lang/prolog/b_index.pl -g main -t halt -- .data/b/sample-seed1 .out/prolog_b_sample
+            echo "=== CMP ==="
+            cmp .out/ref_b_tiny/results.txt .out/prolog_b_tiny/results.txt
+            cmp .out/ref_b_sample/results.txt .out/prolog_b_sample/results.txt
+            echo "TINY_SHA $(sha256sum .out/prolog_b_tiny/results.txt | cut -d' ' -f1)"
+            echo "SAMPLE_SHA $(sha256sum .out/prolog_b_sample/results.txt | cut -d' ' -f1)"
+            [ "$(sha256sum .out/prolog_b_tiny/results.txt | cut -d' ' -f1)" = "dcdad7cedfc07eb66ecced1861cc91d9017e004c56cbe4f38e9413b62b17ff70" ]
+            [ "$(sha256sum .out/prolog_b_sample/results.txt | cut -d' ' -f1)" = "eeeec1e9319da98a6f3c664c78f93e7078fd603c25c2bb3027174e81e3638a8f" ]
+            echo "PROLOG_TRACK_B_BYTE_EXACT_PASS"
+          ) > .out/diag_pb.txt 2>&1
+          rc=$?
+          cat .out/diag_pb.txt
+          if [ "$rc" -ne 0 ]; then
+            tail -20 .out/diag_pb.txt | cut -c1-280 | while IFS= read -r line; do echo "::error::$line"; done
             exit "$rc"
           fi
