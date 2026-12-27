@@ -4,14 +4,21 @@
 %
 % Reads <data_dir>/regions.csv and records.csv in octet mode and writes
 % aggregates.txt byte-for-byte equivalent to track-c/c_join.py. Octet strings
-% make length() the UTF-8 byte count and string order the UTF-8 byte order.
+% make string_length/2 the UTF-8 byte count and string order the UTF-8 byte
+% order. CSV records are matched in C by a compiled PCRE2 pattern
+% (library(pcre), shipped in Ubuntu's swi-prolog-nox), avoiding a 20M-step
+% Prolog per-byte scanner on the 19.8 MB sample.
 
 :- use_module(library(assoc)).
+:- use_module(library(pcre)).
 
 main :-
     catch(main_body, E, (print_message(error, E), halt(1))).
 
+get_time_stamp(T) :- get_time(T).
+
 main_body :-
+    get_time_stamp(T0),
     current_prolog_flag(argv, [DataDir, OutDir]),
     !,
     atom_concat(DataDir, '/regions.csv', RegionsPath),
@@ -24,15 +31,19 @@ main_body :-
     read_file_to_string(RecordsPath, Buf, [encoding(octet)]),
     string_length(Buf, Len),
     format(user_error, 'STAGE_PC buf=~w~n', [Len]),
+    record_pattern(Pat),
+    re_compile(Pat, Re, [capture_type(range), utf(true), anchored(true), optimise(true)]),
     skip_bom(Buf, Len, 1, AfterBom),
     skip_header(Buf, Len, AfterBom, Start),
-    empty_assoc(Empty),
-    TblSize = 1048576,
-    functor(SeenTbl, seen, TblSize),
-    init_nil(TblSize, SeenTbl),
+    TblSize = 65536,
+    functor(CtryTbl, ctry, TblSize),
+    init_nil(TblSize, CtryTbl),
+    SeenSize = 1048576,
+    functor(SeenTbl, seen, SeenSize),
+    init_nil(SeenSize, SeenTbl),
     nb_setval(pc_rec, Start),
-    ( catch(process_records(Buf, Len, Start, Regions, Empty, SeenTbl, Empty,
-                            Aggs, NBytes), E,
+    ( catch(process_records(Buf, Len, Re, Regions, CtryTbl, SeenTbl, SeenSize,
+                            Start), E,
             ( nb_getval(pc_rec, RE),
               format(user_error, 'STAGE_PC EXC rec_at=~w ~w~n', [RE, E]),
               halt(2) ))
@@ -41,13 +52,24 @@ main_body :-
         format(user_error, 'STAGE_PC FAIL rec_at=~w~n', [RF]),
         halt(3)
     ),
-    format(user_error, 'STAGE_PC processed~n', []),
-    assoc_to_list(Aggs, Pairs),
+    get_time_stamp(T1), D1 is T1 - T0,
+    format(user_error, 'STAGE_PC processed in ~2f s~n', [D1]),
+    collect_countries(TblSize, CtryTbl, 1, [], Pairs0),
+    keysort(Pairs0, Pairs),
     setup_call_cleanup(
         open(OutPath, write, Out, [encoding(octet)]),
-        forall(member(Key-Acc, Pairs), emit_line(Out, Key, Acc, NBytes)),
+        forall(member(Key-Acc, Pairs), emit_line(Out, Key, Acc)),
         close(Out)
-    ).
+    ),
+    get_time_stamp(T2), D2 is T2 - T0,
+    format(user_error, 'STAGE_PC done in ~2f s~n', [D2]).
+
+% Five CSV fields; quoted branch captures inner content ("" escapes a quote
+% and bare LF/CR are allowed), unquoted branch stops at comma or CR/LF.
+record_pattern(Pat) :-
+    Field = "(?:\"((?:[^\"]+|\"\")*)\"|([^,\r\n]*))",
+    format(string(Pat), "~w,~w,~w,~w,~w(?:\\r\\n|\\n|\\r|\\z)",
+           [Field, Field, Field, Field, Field]).
 
 load_regions(Path, Regions) :-
     read_file_to_string(Path, S, [encoding(octet)]),
@@ -65,10 +87,10 @@ add_region(Line, A0, A) :-
     ).
 
 new_acc(Acc) :-
-    Acc = agg(0, 0, 0, 0, 0, 0, 0),
+    Acc = agg(0, 0, 0, 0, 0, 0, 0, 0),
     nb_setarg(1, Acc, 0), nb_setarg(2, Acc, 0), nb_setarg(3, Acc, 0),
-    nb_setarg(4, Acc, 0), nb_setarg(5, Acc, 0),
-    nb_setarg(6, Acc, 0), nb_setarg(7, Acc, 0).
+    nb_setarg(4, Acc, 0), nb_setarg(5, Acc, 0), nb_setarg(6, Acc, 0),
+    nb_setarg(7, Acc, 0), nb_setarg(8, Acc, 0).
 
 init_nil(I, Tbl) :-
     ( I =< 0 -> true
@@ -100,18 +122,34 @@ skip_header(S, Len, I, Out) :-
         )
     ).
 
-process_records(S, Len, I0, Regions, A0, SeenTbl, NB0, A, NB) :-
-    ( I0 > Len -> A = A0, NB = NB0
+process_records(Buf, Len, Re, Regions, CtryTbl, SeenTbl, SeenSize, I0) :-
+    ( I0 > Len -> true
     ; nb_setval(pc_rec, I0),
-      skip_bom(S, Len, I0, I1),
-      scan_record(S, Len, I1, 0, [], [], Fields, I2),
-      Fields = [IdS, NameS, NoteS, RidS, AmtS],
+      skip_bom(Buf, Len, I0, I1),
+      re_matchsub(Re, Buf, Sub, [start(I1)]),
+      get_dict(0, Sub, I1-MatchLen),
+      MatchLen > 0,
+      NextI is I1 + MatchLen,
+      get_dict_default(1, Sub, 0-0, Q1S-Q1L), get_dict_default(2, Sub, 0-0, U1S-U1L),
+      get_dict_default(3, Sub, 0-0, Q2S-Q2L), get_dict_default(4, Sub, 0-0, U2S-U2L),
+      get_dict_default(5, Sub, 0-0, Q3S-Q3L), get_dict_default(6, Sub, 0-0, U3S-U3L),
+      get_dict_default(7, Sub, 0-0, Q4S-Q4L), get_dict_default(8, Sub, 0-0, U4S-U4L),
+      get_dict_default(9, Sub, 0-0, Q5S-Q5L), get_dict_default(10, Sub, 0-0, U5S-U5L),
+      field_value(Buf, Q1S-Q1L, U1S-U1L, IdS),
+      field_value(Buf, Q2S-Q2L, U2S-U2L, NameS),
+      field_value(Buf, Q3S-Q3L, U3S-U3L, NoteS),
+      field_value(Buf, Q4S-Q4L, U4S-U4L, RidS),
+      field_value(Buf, Q5S-Q5L, U5S-U5L, AmtS),
       number_string(Id, IdS),
       number_string(Rid, RidS),
       parse_cents(AmtS, Cents),
       ( get_assoc(Rid, Regions, Country) -> true ; Country = "_UNMATCHED" ),
-      ( get_assoc(Country, A0, Acc) -> A1 = A0
-      ; new_acc(Acc), put_assoc(Country, A0, Acc, A1)
+      term_hash(Country, CH),
+      CIdx is (CH mod 65536) + 1,
+      arg(CIdx, CtryTbl, CChain),
+      ( lookup_acc(CChain, Country, Acc) -> true
+      ; new_acc(Acc),
+        nb_setarg(CIdx, CtryTbl, [Country-Acc|CChain])
       ),
       arg(1, Acc, Cnt0), Cnt is Cnt0 + 1, nb_setarg(1, Acc, Cnt),
       arg(2, Acc, Sum0), Sum is Sum0 + Id, nb_setarg(2, Acc, Sum),
@@ -121,7 +159,7 @@ process_records(S, Len, I0, Regions, A0, SeenTbl, NB0, A, NB) :-
       arg(5, Acc, Mx0), ( Cnt =:= 1 -> Mx = Cents ; Mx is max(Mx0, Cents) ),
       nb_setarg(5, Acc, Mx),
       term_hash(Country-NameS, H),
-      BIdx is (H mod 1048576) + 1,
+      BIdx is (H mod SeenSize) + 1,
       arg(BIdx, SeenTbl, Chain),
       ( memberchk(Country-NameS, Chain) -> true
       ; nb_setarg(BIdx, SeenTbl, [Country-NameS|Chain]),
@@ -129,13 +167,28 @@ process_records(S, Len, I0, Regions, A0, SeenTbl, NB0, A, NB) :-
       ),
       string_length(NameS, NL),
       string_length(NoteS, NTL),
-      arg(7, Acc, NBc0), NBc is NBc0 + NL, nb_setarg(7, Acc, NBc),
-      ( get_assoc(Country, NB0, NTOld) -> NTNew is NTOld + NTL ; NTNew = NTL ),
-      put_assoc(Country, NB0, NTNew, NB1),
-      process_records(S, Len, I2, Regions, A1, SeenTbl, NB1, A, NB)
+      arg(7, Acc, NB0), NB is NB0 + NL, nb_setarg(7, Acc, NB),
+      arg(8, Acc, NT0), NT is NT0 + NTL, nb_setarg(8, Acc, NT),
+      process_records(Buf, Len, Re, Regions, CtryTbl, SeenTbl, SeenSize, NextI)
     ).
 
-% Parse -?[0-9]+\.[0-9]{2} into exact integer cents.
+lookup_acc([Key-Acc|_], Key, Acc) :- !.
+lookup_acc([_|T], Key, Acc) :- lookup_acc(T, Key, Acc).
+
+% A matched quoted group has Start > 0; an unmatched range is 0-0.
+field_value(Buf, QS-QL, US-UL, Field) :-
+    ( QS > 0 ->
+        sub_string(Buf, QS, QL, _, Raw),
+        ( sub_string(Raw, _, _, _, "\"") ->
+            split_string(Raw, "\"", "", Parts),
+            atomics_to_string(Parts, "\"", Field)
+        ;   Field = Raw
+        )
+    ;   sub_string(Buf, US, UL, _, Field)
+    ).
+
+% Parse -?[0-9]+\.[0-9]{2} into exact integer cents; cut discards append/3
+% choicepoints so the main aggregation loop stays fully deterministic.
 parse_cents(S, Cents) :-
     string_codes(S, Codes),
     ( Codes = [45|Rest] -> Neg = true ; Rest = Codes, Neg = false ),
@@ -147,53 +200,13 @@ parse_cents(S, Cents) :-
     Mag is Whole * 100 + (F1 - 48) * 10 + (F2 - 48),
     ( Neg == true -> Cents is -Mag ; Cents = Mag ).
 
-% scan_record(+S, +Len, +I, +Mode, +CurRev, +FieldsRev, -Fields, -NextI)
-% Modes: 0 = field start, 1 = inside quotes, 2 = unquoted, 3 = after quote.
-scan_record(S, Len, I, Mode, Cur, FRev, Fields, NextI) :-
-    ( I > Len ->
-        ( Mode =:= 1 -> throw(error(csv_parse(unclosed_quote), _))
-        ; finish_at_eof(Cur, FRev, Fields), NextI is Len + 1 )
-    ;   string_code(I, S, C),
-        (   ( C =:= 10 ; C =:= 13 ),
-            ( Mode =:= 0 ; Mode =:= 2 ; Mode =:= 3 )
-        ->  push_field(Cur, FRev, FRev1),
-            reverse(FRev1, Fields),
-            I1 is I + 1,
-            ( C =:= 13, I1 =< Len, string_code(I1, S, 10)
-            ->  NextI is I1 + 1
-            ;   NextI = I1
-            )
-        ;   step(Mode, C, I, S, Cur, FRev, Mode1, Cur1, FRev1),
-            I1 is I + 1,
-            scan_record(S, Len, I1, Mode1, Cur1, FRev1, Fields, NextI)
-        )
+collect_countries(I, Tbl, J, Acc0, Acc) :-
+    ( J > I -> Acc = Acc0
+    ;   arg(J, Tbl, Chain),
+        append(Chain, Acc0, Acc1),
+        J1 is J + 1,
+        collect_countries(I, Tbl, J1, Acc1, Acc)
     ).
-
-finish_at_eof(Cur, FRev, Fields) :-
-    push_field(Cur, FRev, FRev1),
-    reverse(FRev1, Fields).
-
-push_field(Cur, FRev, [Field|FRev]) :-
-    reverse(Cur, FieldCodes),
-    string_codes(Field, FieldCodes).
-
-step(0, 34, _, _, Cur, FRev, 1, Cur, FRev) :- !.
-step(0, 44, _, _, Cur, FRev, 0, [], [Field|FRev]) :-
-    !, reverse(Cur, Codes), string_codes(Field, Codes).
-step(0, C, _, _, _, FRev, 2, [C], FRev) :- !.
-
-step(2, 44, _, _, Cur, FRev, 0, [], [Field|FRev]) :-
-    !, reverse(Cur, Codes), string_codes(Field, Codes).
-step(2, C, _, _, Cur, FRev, 2, [C|Cur], FRev) :- !.
-
-step(1, 34, _, _, Cur, FRev, 3, Cur, FRev) :- !.
-step(1, C, _, _, Cur, FRev, 1, [C|Cur], FRev) :- !.
-
-step(3, 34, _, _, Cur, FRev, 1, [34|Cur], FRev) :- !.
-step(3, 44, _, _, Cur, FRev, 0, [], [Field|FRev]) :-
-    !, reverse(Cur, Codes), string_codes(Field, Codes).
-step(3, Bad, _, _, _, _, _, _, _) :-
-    throw(error(csv_parse(bad_after_quote(Bad)), _)).
 
 fmt_cents(C, Str) :-
     ( C < 0 -> Sign = "-", A is -C ; Sign = "", A = C ),
@@ -204,10 +217,10 @@ fmt_cents(C, Str) :-
     atom_concat(T0, '.', T1),
     atom_concat(T1, FS, Str).
 
-emit_line(Out, Key, Acc, NBytes) :-
+emit_line(Out, Key, Acc) :-
     arg(1, Acc, Cnt), arg(2, Acc, IdSum), arg(3, Acc, AmtSum),
     arg(4, Acc, Mn), arg(5, Acc, Mx), arg(6, Acc, Nd), arg(7, Acc, NB),
-    get_assoc(Key, NBytes, NT),
+    arg(8, Acc, NT),
     fmt_cents(AmtSum, AS), fmt_cents(Mn, MS), fmt_cents(Mx, XS),
     format(Out, '~w ~d ~d ~w ~w ~w ~d ~d ~d~n',
            [Key, Cnt, IdSum, AS, MS, XS, Nd, NB, NT]).
