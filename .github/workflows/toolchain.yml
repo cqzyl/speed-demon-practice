@@ -316,9 +316,9 @@ jobs:
           (
             set -euo pipefail
             echo "=== TINY ==="
-            time (printf '%s %s\n' .data/b/tiny-seed1 .out/a68_b_tiny | a68g --heap 512M lang/algol68/b_index.a68)
+            time (printf '%s %s\n' .data/b/tiny-seed1 .out/a68_b_tiny | a68g --heap 1G --handles 512M --frame 64M --stack 64M lang/algol68/b_index.a68)
             echo "=== SAMPLE ==="
-            time (printf '%s %s\n' .data/b/sample-seed1 .out/a68_b_sample | a68g --heap 512M lang/algol68/b_index.a68)
+            time (printf '%s %s\n' .data/b/sample-seed1 .out/a68_b_sample | a68g --heap 1G --handles 512M --frame 64M --stack 64M lang/algol68/b_index.a68)
             echo "=== CMP ==="
             cmp .out/ref_b_tiny/results.txt .out/a68_b_tiny/results.txt
             cmp .out/ref_b_sample/results.txt .out/a68_b_sample/results.txt

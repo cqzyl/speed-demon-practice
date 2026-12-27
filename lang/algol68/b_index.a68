@@ -1,5 +1,6 @@
 # Speed Demon II practice - Track B (Index) in Algol 68 Genie (a68g). #
-#   printf '%s %s\n' <data_dir> <out_dir> | a68g --heap 512M lang/algol68/b_index.a68 #
+#   printf '%s %s\n' <data_dir> <out_dir> \ #
+#     | a68g --heap 1G --handles 512M --frame 64M --stack 64M lang/algol68/b_index.a68 #
 # Reads docs.txt and queries.txt, writes results.txt byte-for-byte equivalent #
 # to track-b/b_index.py: #
 #   * token = maximal run of ASCII [a-z0-9] after ASCII-lowercasing raw bytes #
@@ -7,21 +8,24 @@
 #   * PHRASE: docs with every term, then exact consecutive-token scan #
 #   * result line: count, sum of ids, then up to 10 smallest ids ascending #
 # Strategy: intern tokens by 31-bit rolling hash + EXACT byte comparison in a #
-# compact INT code pool (no 378k STRING handles and no per-token slice object), #
-# then build sorted postings in one prefix-sum pass with O(1) seen stamps. #
-# Merge operations run on sorted integer buffers swapped by reference. #
+# compact INT code pool; store all document text in ONE fixed CHAR row with #
+# per-document offsets (no 25k STRING handles); keep query words as (offset, #
+# length) spans into the line (no per-word STRING slices); build sorted #
+# postings in one prefix-sum pass with O(1) seen stamps; sweep heap at #
+# strategic points because a68g GC is conservative. #
 # Toolchain note (2026-12-27): practice-repo artefact only. The 2027 race #
 # images are published 2027-01-27; never push this to the 2027 car repo. #
 
 INT hsize = 1048583, maxterms = 400000, maxpost = 3200000, maxdocs = 30000;
-INT maxtok = 2048, maxpool = 3200000;
+INT maxcorp = 28000000, maxtok = 2048, maxpool = 2600000;
 
 [1 : hsize] INT htab;
 [1 : maxterms] INT k1, nameoff, namelen, tcnt, toff, tfill, tseen;
 [1 : maxpost] INT post;
-[0 : maxdocs - 1] STRING docs;
+[1 : maxcorp] CHAR corpus;
+[0 : maxdocs - 1] INT doff, dlen;
 [0 : maxpool] INT pool;
-INT nterms := 0, ndocs := 0, ndocterms := 0, pooluse := 0;
+INT nterms := 0, ndocs := 0, ndocterms := 0, pooluse := 0, corpuse := 0;
 
 PROC lower code = (INT c) INT:
   ( IF c >= 65 AND c <= 90 THEN c + 32 ELSE c FI );
@@ -116,15 +120,6 @@ PROC find span = (STRING s, INT from, INT to) INT:
     tid
   );
 
-PROC strip id = (STRING line) STRING:
-  ( STRING res := line;
-    FOR i FROM LWB line TO UPB line DO
-      IF ABS line[i] = 9 THEN res := line[i + 1 : UPB line]; GOTO done FI
-    OD;
-  done:
-    res
-  );
-
 # Merge two sorted duplicate-free doc-id arrays into out; return result size. #
 # op: 0 = AND, 1 = OR, 2 = NOT #
 PROC merge sets = (REF []INT a, INT na, REF []INT b, INT nb, INT op, REF []INT out) INT:
@@ -150,26 +145,28 @@ PROC merge sets = (REF []INT a, INT na, REF []INT b, INT nb, INT op, REF []INT o
     k
   );
 
-PROC op code = (STRING op) INT:
-  ( IF op = "AND" THEN 0 ELIF op = "OR" THEN 1 ELSE 2 FI );
+PROC op code at = (STRING s, INT off, INT len) INT:
+  ( IF len = 3 AND s[off] = "A" THEN 0
+    ELIF len = 2 AND s[off] = "O" THEN 1
+    ELSE 2 FI
+  );
 
-PROC split spaces = (STRING s, REF []STRING out) INT:
-  ( INT slen = UPB s;
-    INT n := 0, start := 0;
-    FOR i TO slen + 1 DO
+PROC split word spans = (STRING s, INT from, INT to, REF []INT woff, REF []INT wlen) INT:
+  ( INT n := 0, start := 0;
+    FOR i FROM from TO to + 1 DO
       BOOL sp := FALSE;
-      IF i <= slen THEN sp := (ABS s[i] = 32) FI;
+      IF i <= to THEN sp := (ABS s[i] = 32) FI;
       IF NOT sp AND start = 0 THEN start := i
       ELIF sp AND start /= 0 THEN
-        n +:= 1; out[n] := s[start : i - 1]; start := 0
+        n +:= 1; woff[n] := start; wlen[n] := i - start; start := 0
       FI
     OD;
-    IF start /= 0 THEN n +:= 1; out[n] := s[start : slen] FI;
+    IF start /= 0 THEN n +:= 1; woff[n] := start; wlen[n] := to - start + 1 FI;
     n
   );
 
-PROC get postings = (STRING term, REF []INT buf) INT:
-  ( INT tid = find span(term, LWB term, UPB term);
+PROC get postings at = (STRING s, INT off, INT len, REF []INT buf) INT:
+  ( INT tid = find span(s, off, off + len - 1);
     INT n := 0;
     IF tid /= 0 THEN
       n := tcnt[tid];
@@ -178,13 +175,12 @@ PROC get postings = (STRING term, REF []INT buf) INT:
     n
   );
 
-# Collect token spans (start,end) of text without allocating any STRING slice. #
-PROC scan spans = (STRING text, REF []INT ts, REF []INT te) INT:
-  ( INT tlen = UPB text;
-    INT start := 0, n := 0;
-    FOR i TO tlen + 1 DO
+# Scan token spans of the corpus range without allocating any STRING slice. #
+PROC scan spans c = (INT from, INT to, REF []INT ts, REF []INT te) INT:
+  ( INT start := 0, n := 0;
+    FOR i FROM from TO to + 1 DO
       BOOL tok := FALSE;
-      IF i <= tlen THEN tok := is token code(lower code(ABS text[i])) FI;
+      IF i <= to THEN tok := is token code(lower code(ABS corpus[i])) FI;
       IF tok AND start = 0 THEN start := i
       ELIF NOT tok AND start /= 0 THEN
         n +:= 1; ts[n] := start; te[n] := i - 1; start := 0
@@ -193,13 +189,12 @@ PROC scan spans = (STRING text, REF []INT ts, REF []INT te) INT:
     n
   );
 
-PROC same span word = (STRING text, INT from, INT to, STRING word) BOOL:
-  ( INT wlen = UPB word - LWB word + 1;
-    BOOL ok := TRUE;
-    IF to - from + 1 /= wlen THEN ok := FALSE
+PROC same span c word = (INT s, INT e, STRING word, INT woff, INT wlen) BOOL:
+  ( BOOL ok := TRUE;
+    IF e - s + 1 /= wlen THEN ok := FALSE
     ELSE
       FOR j TO wlen DO
-        IF lower code(ABS text[from + j - 1]) /= lower code(ABS word[LWB word + j - 1])
+        IF lower code(ABS corpus[s + j - 1]) /= lower code(ABS word[woff + j - 1])
         THEN ok := FALSE FI
       OD
     FI;
@@ -232,32 +227,46 @@ BEGIN
   DO
     STRING line;
     get(fin, (line, newline));
-    STRING text := strip id(line);
-    docs[ndocs] := text;
-    INT tlen = UPB text;
-    INT start := 0;
-    FOR i TO tlen + 1 DO
-      BOOL tok := FALSE;
-      IF i <= tlen THEN tok := is token code(lower code(ABS text[i])) FI;
-      IF tok AND start = 0 THEN start := i
-      ELIF NOT tok AND start /= 0 THEN
-        INT tid = find or add span(text, start, i - 1);
-        IF tfill[tid] /= ndocs + 1 THEN
-          tfill[tid] := ndocs + 1;
-          tcnt[tid] +:= 1;
-          ndocterms +:= 1
-        FI;
-        start := 0
-      FI
+    INT llen = UPB line;
+    INT tab := 0;
+    FOR i FROM LWB line TO llen DO
+      IF ABS line[i] = 9 THEN tab := i; GOTO found tab FI
     OD;
+  found tab:
+    BEGIN
+      INT from := tab + 1, to := llen;
+      doff[ndocs] := corpuse + 1;
+      dlen[ndocs] := to - from + 1;
+      FOR i FROM from TO to DO
+        corpuse +:= 1;
+        corpus[corpuse] := line[i]
+      OD;
+      INT start := 0;
+      FOR i FROM from TO to + 1 DO
+        BOOL tok := FALSE;
+        IF i <= to THEN tok := is token code(lower code(ABS line[i])) FI;
+        IF tok AND start = 0 THEN start := i
+        ELIF NOT tok AND start /= 0 THEN
+          INT tid = find or add span(line, start, i - 1);
+          IF tfill[tid] /= ndocs + 1 THEN
+            tfill[tid] := ndocs + 1;
+            tcnt[tid] +:= 1;
+            ndocterms +:= 1
+          FI;
+          start := 0
+        FI
+      OD
+    END;
     ndocs +:= 1;
     IF ndocs MOD 5000 = 0 THEN
+      sweep heap;
       print(("::warning::STAGE docs=", whole(ndocs,0), " terms=", whole(nterms,0),
-             " pairs=", whole(ndocterms,0), newline))
+             " corp=", whole(corpuse,0), " pairs=", whole(ndocterms,0), newline))
     FI
   OD;
   eof docs:
   close(fin);
+  sweep heap;
   BEGIN
     INT acc := 0;
     FOR i TO nterms DO
@@ -276,27 +285,36 @@ BEGIN
     DO
       STRING line;
       get(fin2, (line, newline));
-      STRING text := strip id(line);
-      INT tlen = UPB text;
-      INT start := 0;
-      FOR i TO tlen + 1 DO
-        BOOL tok := FALSE;
-        IF i <= tlen THEN tok := is token code(lower code(ABS text[i])) FI;
-        IF tok AND start = 0 THEN start := i
-        ELIF NOT tok AND start /= 0 THEN
-          INT tid = find span(text, start, i - 1);
-          IF tseen[tid] /= d + 1 THEN
-            tseen[tid] := d + 1;
-            post[toff[tid] + tfill[tid] - 1] := d;
-            tfill[tid] +:= 1
-          FI;
-          start := 0
-        FI
+      INT llen = UPB line;
+    INT tab := 0;
+      FOR i FROM LWB line TO llen DO
+        IF ABS line[i] = 9 THEN tab := i; GOTO found tab2 FI
       OD;
-      d +:= 1
+    found tab2:
+      BEGIN
+        INT from := tab + 1, to := llen;
+        INT start := 0;
+        FOR i FROM from TO to + 1 DO
+          BOOL tok := FALSE;
+          IF i <= to THEN tok := is token code(lower code(ABS line[i])) FI;
+          IF tok AND start = 0 THEN start := i
+          ELIF NOT tok AND start /= 0 THEN
+            INT tid = find span(line, start, i - 1);
+            IF tseen[tid] /= d + 1 THEN
+              tseen[tid] := d + 1;
+              post[toff[tid] + tfill[tid] - 1] := d;
+              tfill[tid] +:= 1
+            FI;
+            start := 0
+          FI
+        OD
+      END;
+      d +:= 1;
+      IF d MOD 5000 = 0 THEN sweep heap FI
     OD;
   eof docs2:
     close(fin2);
+    sweep heap;
     print(("::warning::STAGE index_ready terms=", whole(nterms,0),
            " pairs=", whole(ndocterms,0), newline));
     BEGIN
@@ -309,14 +327,16 @@ BEGIN
     FI;
 
     [1 : maxdocs] INT buf1, buf2, buf3;
-    [1 : maxtok] STRING words;
-    [1 : maxtok] INT tstart, tend;
+    [1 : maxtok] INT woff, wlen, tstart, tend;
     REF []INT cur := buf1, rhs := buf2, res := buf3, tmp;
     INT qno := 0;
     on logical file end(qin, (REF FILE f) BOOL: GOTO eof queries);
     DO
       qno +:= 1;
-      IF qno MOD 1000 = 0 THEN print(("::warning::STAGE queries=", whole(qno,0), newline)) FI;
+      IF qno MOD 1000 = 0 THEN
+        sweep heap;
+        print(("::warning::STAGE queries=", whole(qno,0), newline))
+      FI;
       STRING line;
       get(qin, (line, newline));
       INT first sp := 0;
@@ -324,43 +344,41 @@ BEGIN
       FOR i FROM LWB line TO llen DO
         IF line[i] = " " AND first sp = 0 THEN first sp := i FI
       OD;
-      STRING kind := line[LWB line : first sp - 1];
-      STRING rest := line[first sp + 1 : llen];
       INT nres := 0;
       cur := buf1; rhs := buf2; res := buf3;
 
-      IF kind = "BOOL" THEN
-        INT nw = split spaces(rest, words);
-        INT ncur := get postings(words[1], cur);
+      IF line[LWB line : first sp - 1] = "BOOL" THEN
+        INT nw = split word spans(line, first sp + 1, llen, woff, wlen);
+        INT ncur := get postings at(line, woff[1], wlen[1], cur);
         INT wi := 2;
         WHILE wi + 1 <= nw DO
-          INT nrhs := get postings(words[wi + 1], rhs);
-          INT nnext := merge sets(cur, ncur, rhs, nrhs, op code(words[wi]), res);
+          INT nrhs := get postings at(line, woff[wi + 1], wlen[wi + 1], rhs);
+          INT nnext := merge sets(cur, ncur, rhs, nrhs, op code at(line, woff[wi], wlen[wi]), res);
           tmp := cur; cur := res; res := tmp;
           ncur := nnext;
           wi +:= 2
         OD;
         nres := ncur
-      ELIF kind = "PHRASE" THEN
-        STRING inner := rest[2 : UPB rest - 1];
-        INT nw = split spaces(inner, words);
-        INT ncur := get postings(words[1], cur);
+      ELSE
+        INT nw = split word spans(line, first sp + 2, llen - 1, woff, wlen);
+        INT ncur := get postings at(line, woff[1], wlen[1], cur);
         FOR i FROM 2 TO nw DO
-          INT nrhs := get postings(words[i], rhs);
+          INT nrhs := get postings at(line, woff[i], wlen[i], rhs);
           INT nnext := merge sets(cur, ncur, rhs, nrhs, 0, res);
           tmp := cur; cur := res; res := tmp;
           ncur := nnext
         OD;
         FOR k TO ncur DO
           INT d = cur[k];
-          STRING text = docs[d];
-          INT nt = scan spans(text, tstart, tend);
+          INT cfrom = doff[d], cto = cfrom + dlen[d] - 1;
+          INT nt = scan spans c(cfrom, cto, tstart, tend);
           BOOL hit := FALSE;
           IF nt >= nw THEN
             FOR s TO nt - nw + 1 DO
               BOOL ok := TRUE;
               FOR j TO nw DO
-                IF NOT same span word(text, tstart[s + j - 1], tend[s + j - 1], words[j])
+                IF NOT same span c word(tstart[s + j - 1], tend[s + j - 1],
+                                       line, woff[j], wlen[j])
                 THEN ok := FALSE FI
               OD;
               IF ok THEN hit := TRUE; GOTO phrasedone FI
