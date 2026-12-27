@@ -28,7 +28,16 @@ main_body :-
     skip_bom(Buf, Len, 1, AfterBom),
     skip_header(Buf, Len, AfterBom, Start),
     empty_assoc(Empty),
-    process_records(Buf, Len, Start, Regions, Empty, Aggs),
+    nb_setval(pc_rec, Start),
+    ( catch(process_records(Buf, Len, Start, Regions, Empty, Aggs), E,
+            ( nb_getval(pc_rec, RE),
+              format(user_error, 'STAGE_PC EXC rec_at=~w ~w~n', [RE, E]),
+              halt(2) ))
+    ->  true
+    ;   nb_getval(pc_rec, RF),
+        format(user_error, 'STAGE_PC FAIL rec_at=~w~n', [RF]),
+        halt(3)
+    ),
     format(user_error, 'STAGE_PC processed~n', []),
     assoc_to_list(Aggs, Pairs),
     setup_call_cleanup(
@@ -86,7 +95,8 @@ skip_header(S, Len, I, Out) :-
 
 process_records(S, Len, I0, Regions, A0, A) :-
     ( I0 > Len -> A = A0
-    ; scan_record(S, Len, I0, 0, [], [], Fields, I2),
+    ; nb_setval(pc_rec, I0),
+      scan_record(S, Len, I0, 0, [], [], Fields, I2),
       Fields = [IdS, NameS, NoteS, RidS, AmtS],
       number_string(Id, IdS),
       number_string(Rid, RidS),
