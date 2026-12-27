@@ -32,7 +32,7 @@ main :-
     atomic_list_concat([DataDir, '/queries.txt'], QueriesPath),
     atomic_list_concat([OutDir, '/results.txt'], OutPath),
     open(DocsPath, read, DocsIn, [encoding(utf8)]),
-    read_docs(DocsIn, 0, _Pairs0, Pairs),
+    read_docs(DocsIn, 0, Pairs, []),
     close(DocsIn),
     keysort(Pairs, Sorted),
     group_pairs_by_key(Sorted, Groups),
