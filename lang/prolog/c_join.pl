@@ -68,8 +68,8 @@ main_body :-
 % and bare LF/CR are allowed), unquoted branch stops at comma or CR/LF.
 record_pattern(Pat) :-
     Field = "(?:\"((?:[^\"]+|\"\")*)\"|([^,\r\n]*))",
-    format(string(Pat), "~w,~w,~w,~w,~w(?:\\r\\n|\\n|\\r|\\z)",
-           [Field, Field, Field, Field, Field]).
+    atomics_to_string([Field, ",", Field, ",", Field, ",", Field, ",", Field,
+                       "(?:\\r\\n|\\n|\\r|\\z)"], "", Pat).
 
 load_regions(Path, Regions) :-
     read_file_to_string(Path, S, [encoding(octet)]),
@@ -127,7 +127,11 @@ process_records(Buf, Len, Re, Regions, CtryTbl, SeenTbl, SeenSize, I0) :-
     ; nb_setval(pc_rec, I0),
       skip_bom(Buf, Len, I0, I1),
       From0 is I1 - 1,
-      re_matchsub(Re, Buf, Sub, [start(From0)]),
+      ( re_matchsub(Re, Buf, Sub, [start(From0)]) -> true
+      ; sub_string(Buf, From0, 80, _, Peek),
+        format(user_error, 'STAGE_PC NOMATCH from0=~w peek=~w~n', [From0, Peek]),
+        fail
+      ),
       get_dict(0, Sub, From0-MatchLen),
       MatchLen > 0,
       NextI is I1 + MatchLen,
