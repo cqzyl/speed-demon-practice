@@ -187,6 +187,11 @@ to the official naive reference on seed-1 tiny and seed-1 sample:
   — sole blocker `lang/prolog/c_join.pl:14 library(pcre)`, exactly matching the
   rule-drift finding. Re-run on 01-27 against the official pinned images and
   final allowlist; this guard is a pre-flight aid, not an authoritative ruling.
+  First CI dispatch (`52124669328`, commit `ee02d88`) failed the advisory job
+  because `.out/` is not in a fresh checkout; fixed by `mkdir -p .out` in commit
+  `07f87c7`. Final CI run **`52125401961` 21/21 jobs success** (20 byte-exact /
+  smoke gates + advisory `compliance-audit`), with the advisory job emitting one
+  `::warning::` for `lang/prolog/c_join.pl:14 library(pcre)`.
 
 ## Next
 
