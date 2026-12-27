@@ -19,6 +19,7 @@ during the race" risk ahead of that date.
 |---|---|
 | `lang/perl/a_ingest.pl` | Track A (Ingest) in stock Perl (no XS, no C modules) |
 | `lang/perl/b_index.pl` | Track B (Index) in stock Perl (inverted hash index + boolean left-to-right + exact phrase scan) |
+| `lang/tcl/b_index.tcl` | Track B in stock Tcl (dict postings + `dict_intersect` + exact phrase scan) |
 | `lang/tcl/a_ingest.tcl` | Track A in stock Tcl (core only; `\x01` composite key, `lsort -ascii`/`-integer`) |
 | `lang/prolog/a_ingest.pl` | Track A in ISO SWI-Prolog (`keysort`/2 + `group_pairs_by_key`/2 + `msort`/2) |
 | `lang/algol68/a_ingest.a68` | Track A in Algol 68 Genie (integer-index rank tables + in-place heapsort, `LONG INT` latencies) |
@@ -41,7 +42,8 @@ reference on seed-1 tiny and seed-1 sample:
 | `52052186239` | `7c0f645` | 6/6 PASS | `perl-track-a`, `tcl-track-a` + 4 smoke |
 | `52053421183` | `9e55570` | 7/7 PASS | `perl/tcl/prolog-track-a` + 4 smoke |
 | `52055223657` | `e5a6288` | 8/8 PASS | `perl/tcl/prolog/algol68-track-a` + 4 smoke |
-| **`52055755395`** | **`e71dc2f`** | **9/9 PASS** | **`perl-track-b` (tiny `dcdad7ce…`, sample `eeeec1e9…`) + 4 Track A gates + 4 smoke** |
+| `52055755395` | `e71dc2f` | 9/9 PASS | `perl-track-b` (tiny `dcdad7ce…`, sample `eeeec1e9…`) + 4 Track A gates + 4 smoke |
+| **`52057594720`** | **`46a9f5c`** | **10/10 PASS** | **`perl-track-b` + `tcl-track-b` + 4 Track A gates + 4 smoke** |
 
 - `algol68-track-a` job wall time ≈96 s on ubuntu-24.04 (includes 32 s data
   generation + reference run + tiny/sample a68g runs); pure runtime not separately
@@ -79,13 +81,13 @@ reference on seed-1 tiny and seed-1 sample:
 - No memory or timing baseline on the 2027 official images; no `check.py` container
   run for these languages yet (2026 allowlist has no image for them; Dockerfile +
   `check.py` re-run deferred to 01-27 with the official images).
-- Tracks B/C/D in Tcl, SWI-Prolog and Algol 68 are not started, and Tracks C/D in
-  Perl are not started; five start lights, 01-27 final rules, race results and prize
-  payout remain unverified.
+- Tracks B/C/D in SWI-Prolog and Algol 68 are not started, and Tracks C/D in
+  Perl/Tcl are not started; five start lights, 01-27 final rules, race results and
+  prize payout remain unverified.
 
 ## Next
 
-1. Port **Track B (Index)** to Tcl, SWI-Prolog and Algol 68 Genie, reusing the
+1. Port **Track B (Index)** to SWI-Prolog and Algol 68 Genie, reusing the
    tiny+sample byte-exact gate pattern against `track-b/b_index.py` (baselines
    `dcdad7ce…` / `eeeec1e9…`).
 2. 2027-01-27: reconcile runtimes/rules with the published harness, re-baseline on
