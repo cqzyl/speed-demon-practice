@@ -130,11 +130,11 @@ process_records(Buf, Len, Re, Regions, CtryTbl, SeenTbl, SeenSize, I0) :-
       get_dict(0, Sub, I1-MatchLen),
       MatchLen > 0,
       NextI is I1 + MatchLen,
-      get_dict_default(1, Sub, 0-0, Q1S-Q1L), get_dict_default(2, Sub, 0-0, U1S-U1L),
-      get_dict_default(3, Sub, 0-0, Q2S-Q2L), get_dict_default(4, Sub, 0-0, U2S-U2L),
-      get_dict_default(5, Sub, 0-0, Q3S-Q3L), get_dict_default(6, Sub, 0-0, U3S-U3L),
-      get_dict_default(7, Sub, 0-0, Q4S-Q4L), get_dict_default(8, Sub, 0-0, U4S-U4L),
-      get_dict_default(9, Sub, 0-0, Q5S-Q5L), get_dict_default(10, Sub, 0-0, U5S-U5L),
+      dict_range(1, Sub, Q1S-Q1L), dict_range(2, Sub, U1S-U1L),
+      dict_range(3, Sub, Q2S-Q2L), dict_range(4, Sub, U2S-U2L),
+      dict_range(5, Sub, Q3S-Q3L), dict_range(6, Sub, U3S-U3L),
+      dict_range(7, Sub, Q4S-Q4L), dict_range(8, Sub, U4S-U4L),
+      dict_range(9, Sub, Q5S-Q5L), dict_range(10, Sub, U5S-U5L),
       field_value(Buf, Q1S-Q1L, U1S-U1L, IdS),
       field_value(Buf, Q2S-Q2L, U2S-U2L, NameS),
       field_value(Buf, Q3S-Q3L, U3S-U3L, NoteS),
@@ -171,6 +171,9 @@ process_records(Buf, Len, Re, Regions, CtryTbl, SeenTbl, SeenSize, I0) :-
       arg(8, Acc, NT0), NT is NT0 + NTL, nb_setarg(8, Acc, NT),
       process_records(Buf, Len, Re, Regions, CtryTbl, SeenTbl, SeenSize, NextI)
     ).
+
+dict_range(Key, Dict, Range) :-
+    ( get_dict(Key, Dict, Range) -> true ; Range = 0-0 ).
 
 lookup_acc([Key-Acc|_], Key, Acc) :- !.
 lookup_acc([_|T], Key, Acc) :- lookup_acc(T, Key, Acc).
