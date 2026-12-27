@@ -12,7 +12,11 @@
 :- use_module(library(assoc)).
 
 main :-
-    catch(main_body, E, (print_message(error, E), halt(1))).
+    ( catch(main_body, E, (print_message(error, E), halt(1)))
+    -> true
+    ;  format(user_error, 'STAGE_PURE GOAL_FAILED~n', []),
+       halt(1)
+    ).
 
 main_body :-
     get_time(T0),
@@ -96,14 +100,27 @@ parse_records(Codes0, IsHeader, Regions, CtryTbl, SeenTbl, SeenSize, N0, N) :-
     ( IsHeader == true ->
         skip_line(Codes, Rest),
         parse_records(Rest, false, Regions, CtryTbl, SeenTbl, SeenSize, N0, N)
-    ;   parse_fields(Codes, F1L, F2L, F3L, F4L, F5L, Rest),
+    ;   ( parse_fields(Codes, F1L, F2L, F3L, F4L, F5L, Rest)
+        ->  true
+        ;   format(user_error, 'STAGE_PURE FIELDS_FAIL rec=~w head=~q~n',
+                   [N0, Codes]),
+            halt(4)
+        ),
         string_codes(IdRaw, F1L),
         string_codes(NameS, F2L),
         string_codes(NoteS, F3L),
         string_codes(RidS, F4L),
         string_codes(AmtS, F5L),
-        consume_fields(IdRaw, NameS, NoteS, RidS, AmtS,
-                       Regions, CtryTbl, SeenTbl, SeenSize),
+        ( catch(consume_fields(IdRaw, NameS, NoteS, RidS, AmtS,
+                               Regions, CtryTbl, SeenTbl, SeenSize), E,
+                ( format(user_error, 'STAGE_PURE CONSUME_EXC rec=~w ~w ~q~n',
+                         [N0, E, [IdRaw, NameS, NoteS, RidS, AmtS]]),
+                  halt(5) ))
+        ->  true
+        ;   format(user_error, 'STAGE_PURE CONSUME_FAIL rec=~w ~q~n',
+                   [N0, [IdRaw, NameS, NoteS, RidS, AmtS]]),
+            halt(6)
+        ),
         N1 is N0 + 1,
         ( N1 mod 25000 =:= 0
         -> nb_getval(pure_t0, T0), get_time(T), Elapsed is T - T0,
