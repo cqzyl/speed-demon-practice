@@ -1,0 +1,144 @@
+# Speed Demon II practice - Track D (Traverse) in Algol 68 Genie (a68g). #
+#   printf '%s %s\n' <data_dir> <out_dir> \ #
+#     | a68g --heap 1G --handles 512M --frame 64M --stack 64M lang/algol68/d_traverse.a68 #
+# Reads <data_dir>/graph.txt and queries.txt, writes distances.txt byte-for- #
+# byte equivalent to track-d/d_traverse.py (per-query directed shortest path; #
+# -1 when unreachable). #
+# Strategy: forward-star adjacency in flat INT/LONG INT rows, per-query #
+# Dijkstra with a binary heap and generation-stamped distances; LONG INT is #
+# required because individual weights reach 2^32-1 and some paths exceed it. #
+# Toolchain note (2026-12-27): practice-repo artefact only. Never push to the #
+# 2027 car repository before the 2027-01-29 15:00 UTC kickoff. #
+
+INT maxn = 300000, maxm = 900000;
+
+[0 : maxn - 1] INT head, seen;
+[0 : maxn - 1] LONG INT dist;
+[0 : maxm - 1] INT eto, enxt;
+[0 : maxm - 1] LONG INT ewt;
+[0 : maxm] LONG INT hdist;
+[0 : maxm] INT hnode;
+
+PROC heap push = (LONG INT d, INT u, REF INT hn) VOID:
+  ( hn +:= 1;
+    INT i := hn;
+    hdist[i] := d;
+    hnode[i] := u;
+    WHILE i > 1 DO
+      INT p := i % 2;
+      IF hdist[p] <= hdist[i] THEN GOTO push done FI;
+      LONG INT td := hdist[i]; hdist[i] := hdist[p]; hdist[p] := td;
+      INT tu := hnode[i]; hnode[i] := hnode[p]; hnode[p] := tu;
+      i := p
+    OD;
+    push done: SKIP
+  );
+
+PROC heap pop = (REF INT hn, REF LONG INT d, REF INT u) VOID:
+  ( d := hdist[1];
+    u := hnode[1];
+    hdist[1] := hdist[hn];
+    hnode[1] := hnode[hn];
+    hn -:= 1;
+    IF hn > 0 THEN
+      INT i := 1;
+      WHILE TRUE DO
+        INT l := i * 2;
+        IF l > hn THEN GOTO pop done FI;
+        INT r := l + 1;
+        INT c := l;
+        IF r <= hn THEN
+          IF hdist[r] < hdist[l] THEN c := r FI
+        FI;
+        IF hdist[c] >= hdist[i] THEN GOTO pop done FI;
+        LONG INT td := hdist[i]; hdist[i] := hdist[c]; hdist[c] := td;
+        INT tu := hnode[i]; hnode[i] := hnode[c]; hnode[c] := tu;
+        i := c
+      OD;
+      pop done: SKIP
+    FI
+  );
+
+PROC dijkstra = (INT s, t, INT gen) LONG INT:
+  ( LONG INT ans := -1;
+    INT hn := 1;
+    hdist[1] := 0;
+    hnode[1] := s;
+    seen[s] := gen;
+    dist[s] := 0;
+    WHILE hn > 0 DO
+      LONG INT d;
+      INT u;
+      heap pop(hn, d, u);
+      IF seen[u] = gen AND d <= dist[u] THEN
+        IF u = t THEN
+          ans := d;
+          GOTO dijkstra done
+        FI;
+        INT ei := head[u];
+        WHILE ei >= 0 DO
+          INT v := eto[ei];
+          LONG INT nd := d + ewt[ei];
+          IF seen[v] /= gen OR nd < dist[v] THEN
+            seen[v] := gen;
+            dist[v] := nd;
+            heap push(nd, v, hn)
+          FI;
+          ei := enxt[ei]
+        OD
+      FI
+    OD;
+    dijkstra done: ans
+  );
+
+BEGIN
+  STRING args;
+  get(stand in, (args, newline));
+  STRING datadir, outdir;
+  INT sp := 0;
+  FOR i FROM LWB args TO UPB args DO
+    IF args[i] = " " AND sp = 0 THEN sp := i FI
+  OD;
+  datadir := args[LWB args : sp - 1];
+  outdir := args[sp + 1 : UPB args];
+  STRING gpath := datadir + "/graph.txt";
+  STRING qpath := datadir + "/queries.txt";
+  STRING opath := outdir + "/distances.txt";
+  FILE fg;
+  INT rc := open(fg, gpath, stand in channel);
+  INT n, m;
+  get(fg, (n, m, newline));
+  FOR i FROM 0 TO n - 1 DO
+    head[i] := -1;
+    seen[i] := 0;
+    dist[i] := 0
+  OD;
+  FOR e TO m DO
+    INT u, v;
+    LONG INT w;
+    get(fg, (u, v, w, newline));
+    eto[e] := v;
+    ewt[e] := w;
+    enxt[e] := head[u];
+    head[u] := e;
+    IF e % 50000 * 50000 = e THEN sweep heap FI
+  OD;
+  close(fg);
+
+  FILE fo;
+  rc := open(fo, opath, stand out channel);
+  FILE fq;
+  rc := open(fq, qpath, stand in channel);
+  INT gen := 0;
+  WHILE TRUE DO
+    INT s, t;
+    get(fq, (s, t, newline));
+    gen +:= 1;
+    LONG INT a := dijkstra(s, t, gen);
+    put(fo, (whole(a, 0), newline));
+    IF end of file(fq) THEN GOTO queries done FI
+  OD;
+  queries done:
+    close(fq);
+    close(fo)
+END
