@@ -30,7 +30,7 @@ main :-
     functor(HU, hu, M1),
     init_zeros(N, Dist, 0),
     init_zeros(N, GenArr, 0),
-    run_queries(Queries, 0, Head, To, Wt, Nxt, Dist, GenArr, HD, HU, Answers),
+    run_queries(Queries, 1, 0, Head, To, Wt, Nxt, Dist, GenArr, HD, HU, Answers),
     length(Answers, NA),
     format(user_error, 'STAGE_PD answers=~w~n', [NA]),
     ( nth1(12, Answers, A12) -> format(user_error, 'STAGE_PD ans12=~w~n', [A12]) ; true ),
@@ -86,7 +86,7 @@ load_graph(Path, N, M, Head, To, Wt, Nxt) :-
         close(S)
     ).
 
-fill_edges(S, E, M, _, _, _, _) :-
+fill_edges(_S, E, M, _, _, _, _) :-
     E >= M,
     !.
 fill_edges(S, E, M, Head, To, Wt, Nxt) :-
@@ -119,10 +119,18 @@ read_query_lines(S, Queries) :-
        read_query_lines(S, Rest)
     ).
 
-run_queries([], _, _, _, _, _, _, _, _, _, []).
-run_queries([q(S, T)|Qs], Gen0, Head, To, Wt, Nxt, Dist, GenArr, HD, HU, [Ans|Rest]) :-
-    dijkstra(S, T, Gen0, Head, To, Wt, Nxt, Dist, GenArr, HD, HU, Ans, Gen1),
-    run_queries(Qs, Gen1, Head, To, Wt, Nxt, Dist, GenArr, HD, HU, Rest).
+run_queries([], _, _, _, _, _, _, _, _, _, _, []).
+run_queries([q(S, T)|Qs], QI, Gen0, Head, To, Wt, Nxt, Dist, GenArr, HD, HU, [Ans|Rest]) :-
+    ( catch(dijkstra(S, T, Gen0, Head, To, Wt, Nxt, Dist, GenArr, HD, HU, Ans, Gen1),
+            E,
+            ( format(user_error, 'STAGE_PD EXC q=~w s=~w t=~w ~w~n', [QI, S, T, E]),
+              halt(2) ))
+    ->  true
+    ;   format(user_error, 'STAGE_PD FAIL q=~w s=~w t=~w gen=~w~n', [QI, S, T, Gen0]),
+        halt(3)
+    ),
+    QI1 is QI + 1,
+    run_queries(Qs, QI1, Gen1, Head, To, Wt, Nxt, Dist, GenArr, HD, HU, Rest).
 
 dijkstra(S, T, Gen0, Head, To, Wt, Nxt, Dist, GenArr, HD, HU, Ans, Gen) :-
     Gen is Gen0 + 1,

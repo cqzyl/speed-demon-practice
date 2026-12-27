@@ -19,7 +19,8 @@ main_body :-
     atom_concat(DataDir, '/records.csv', RecordsPath),
     atom_concat(OutDir, '/aggregates.txt', OutPath),
     load_regions(RegionsPath, Regions),
-    assoc_size(Regions, NR),
+    assoc_to_list(Regions, RegionPairs),
+    length(RegionPairs, NR),
     format(user_error, 'STAGE_PC regions=~w~n', [NR]),
     read_file_to_string(RecordsPath, Buf, [encoding(octet)]),
     string_length(Buf, Len),
@@ -29,7 +30,7 @@ main_body :-
     format(user_error, 'STAGE_PC processed~n', []),
     assoc_to_list(Aggs, Pairs),
     setup_call_cleanup(
-        open(OutPath, write, Out, [encoding(utf8)]),
+        open(OutPath, write, Out, [encoding(octet)]),
         forall(member(Key-Acc, Pairs), emit_line(Out, Key, Acc)),
         close(Out)
     ).
@@ -56,6 +57,7 @@ new_acc(Acc) :-
     nb_setarg(6, Acc, 0), nb_setarg(7, Acc, 0).
 
 skip_bom(S, Len, I0, I) :-
+    I0 =:= 1,
     I1 is I0 + 1,
     I2 is I0 + 2,
     I2 =< Len,
@@ -118,12 +120,12 @@ parse_cents(S, Cents) :-
 % Modes: 0 = field start, 1 = inside quotes, 2 = unquoted, 3 = after quote.
 scan_record(S, Len, I, Mode, Cur, FRev, Fields, NextI) :-
     ( I > Len ->
-        ( Mode =:= 2 -> throw(error(csv_parse(unclosed_quote), _))
-        ; finish_at_eof(Mode, Cur, FRev, Fields), NextI is Len + 1 )
+        ( Mode =:= 1 -> throw(error(csv_parse(unclosed_quote), _))
+        ; finish_at_eof(Cur, FRev, Fields), NextI is Len + 1 )
     ;   string_code(I, S, C),
         ( C =:= 10 ; C =:= 13 ),
-        ( Mode =:= 0 ; Mode =:= 1 ; Mode =:= 3 )
-    ->  push_field(Mode, Cur, FRev, FRev1),
+        ( Mode =:= 0 ; Mode =:= 2 ; Mode =:= 3 )
+    ->  push_field(Cur, FRev, FRev1),
         reverse(FRev1, Fields),
         I1 is I + 1,
         ( C =:= 13, I1 < Len, string_code(I1, S, 10) -> NextI is I1 + 1 ; NextI = I1 )
@@ -132,15 +134,13 @@ scan_record(S, Len, I, Mode, Cur, FRev, Fields, NextI) :-
         scan_record(S, Len, I1, Mode1, Cur1, FRev1, Fields, NextI)
     ).
 
-finish_at_eof(Mode, Cur, FRev, Fields) :-
-    push_field(Mode, Cur, FRev, FRev1),
+finish_at_eof(Cur, FRev, Fields) :-
+    push_field(Cur, FRev, FRev1),
     reverse(FRev1, Fields).
 
-push_field(2, _, _, _) :- throw(error(csv_parse(unclosed_quote), _)).
-push_field(Mode, Cur, FRev, FRev1) :-
-    ( Mode =:= 0, Cur == [] -> FRev1 = FRev
-    ; reverse(Cur, FieldCodes), string_codes(Field, FieldCodes), FRev1 = [Field|FRev]
-    ).
+push_field(Cur, FRev, [Field|FRev]) :-
+    reverse(Cur, FieldCodes),
+    string_codes(Field, FieldCodes).
 
 step(0, 34, _, _, Cur, FRev, 1, Cur, FRev) :- !.
 step(0, 44, _, _, Cur, FRev, 0, [], [Field|FRev]) :-
@@ -157,8 +157,8 @@ step(1, C, _, _, Cur, FRev, 1, [C|Cur], FRev) :- !.
 step(3, 34, _, _, Cur, FRev, 1, [34|Cur], FRev) :- !.
 step(3, 44, _, _, Cur, FRev, 0, [], [Field|FRev]) :-
     !, reverse(Cur, Codes), string_codes(Field, Codes).
-step(3, C, _, _, _, _, _, _, _) :-
-    throw(error(csv_parse(bad_after_quote(C)), _)).
+step(3, Bad, _, _, _, _, _, _, _) :-
+    throw(error(csv_parse(bad_after_quote(Bad)), _)).
 
 fmt_cents(C, Str) :-
     ( C < 0 -> Sign = "-", A is -C ; Sign = "", A = C ),
