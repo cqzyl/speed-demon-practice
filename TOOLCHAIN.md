@@ -59,6 +59,7 @@ to the official naive reference on seed-1 tiny and seed-1 sample:
 | `52102440727` | `67b490c` | 19/20 | 19 gates byte-exact; `prolog-track-c` pending (slow per-byte CSV scanner) |
 | **`52122570743`** | **`5a50e58`** | **20/20 PASS** | **All 4 smoke + all 4 languages × 4 tracks (A/B/C/D), seed-1 tiny + sample byte-exact** |
 | **`52127870457`** | **`0cb5117`** | **22/22 PASS** | **20 gates + `compliance-audit` + `prolog-pure-track-c` (foreign-library-free pure Prolog Track C, tiny+sample byte-exact)** |
+| **`52128480955`** | **`d8c495e`** | **21/21 PASS (0 warnings)** | **Final promoted pure-Prolog Track C: all 20 byte-exact/smoke gates + `compliance-audit` (`files=19 clean=19 blockers=0 review=0`)** |
 | SWI-Prolog Track C runtime (pure, current) | `0cb5117` | 0.15 s tiny / 7.41 s sample | 1,000 / 332,000 records, 54,566 / 19,846,456 bytes (only `library(assoc)`, O(1)-stack deterministic byte scanner) |
 | SWI-Prolog Track C runtime (PCRE, historical) | `5a50e58` | 0.13 s tiny / 6.33 s sample | `library(pcre)` + `re_foldl`, CAP_STRING — retired due to official foreign-library ban |
 
