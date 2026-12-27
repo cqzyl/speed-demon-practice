@@ -5,9 +5,10 @@
 % Reads <data_dir>/regions.csv and records.csv in octet mode and writes
 % aggregates.txt byte-for-byte equivalent to track-c/c_join.py. Octet strings
 % make string_length/2 the UTF-8 byte count and string order the UTF-8 byte
-% order. CSV records are matched in C by a compiled PCRE2 pattern
-% (library(pcre), shipped in Ubuntu's swi-prolog-nox), avoiding a 20M-step
-% Prolog per-byte scanner on the 19.8 MB sample.
+% order. CSV records are matched in C by re_foldl/6 over a compiled PCRE2
+% pattern (library(pcre), shipped in Ubuntu's swi-prolog-nox), avoiding both a
+% 20M-step Prolog per-byte scanner and per-record subject conversion of the
+% 19.8 MB buffer.
 
 :- use_module(library(assoc)).
 :- use_module(library(pcre)).
@@ -32,28 +33,27 @@ main_body :-
     string_length(Buf, Len),
     format(user_error, 'STAGE_PC buf=~w~n', [Len]),
     record_pattern(Pat),
-    re_compile(Pat, Re, [capture_type(range), utf(true), anchored(true), optimise(true)]),
+    re_compile(Pat, Re, [capture_type(range), utf(true), optimise(true)]),
     skip_bom(Buf, Len, 1, AfterBom),
     skip_header(Buf, Len, AfterBom, Start),
+    From0 is Start - 1,
     TblSize = 65536,
     functor(CtryTbl, ctry, TblSize),
     init_nil(TblSize, CtryTbl),
     SeenSize = 1048576,
     functor(SeenTbl, seen, SeenSize),
     init_nil(SeenSize, SeenTbl),
-    nb_setval(pc_rec, Start),
-    ( catch(process_records(Buf, Len, Re, Regions, CtryTbl, SeenTbl, SeenSize,
-                            Start), E,
-            ( nb_getval(pc_rec, RE),
-              format(user_error, 'STAGE_PC EXC rec_at=~w ~w~n', [RE, E]),
+    ( catch(re_foldl(consume(Buf, Regions, CtryTbl, SeenTbl, SeenSize),
+                     Re, Buf, 0, NRec, [start(From0)]),
+            E,
+            ( format(user_error, 'STAGE_PC EXC at_record=~w ~w~n', [NRec, E]),
               halt(2) ))
     ->  true
-    ;   nb_getval(pc_rec, RF),
-        format(user_error, 'STAGE_PC FAIL rec_at=~w~n', [RF]),
+    ;   format(user_error, 'STAGE_PC FOLD_FAIL at_record=~w~n', [NRec]),
         halt(3)
     ),
     get_time_stamp(T1), D1 is T1 - T0,
-    format(user_error, 'STAGE_PC processed in ~2f s~n', [D1]),
+    format(user_error, 'STAGE_PC records=~w processed in ~2f s~n', [NRec, D1]),
     collect_countries(TblSize, CtryTbl, 1, [], Pairs0),
     keysort(Pairs0, Pairs),
     setup_call_cleanup(
@@ -122,64 +122,48 @@ skip_header(S, Len, I, Out) :-
         )
     ).
 
-process_records(Buf, Len, Re, Regions, CtryTbl, SeenTbl, SeenSize, I0) :-
-    ( I0 > Len -> true
-    ; nb_setval(pc_rec, I0),
-      skip_bom(Buf, Len, I0, I1),
-      From0 is I1 - 1,
-      ( re_matchsub(Re, Buf, Sub, [start(From0)]) -> true
-      ; sub_string(Buf, From0, 80, _, Peek),
-        format(user_error, 'STAGE_PC NOMATCH from0=~w peek=~w~n', [From0, Peek]),
-        fail
-      ),
-      get_dict(0, Sub, M0-MatchLen),
-      ( M0 =:= From0, MatchLen > 0 -> true
-      ; format(user_error, 'STAGE_PC BADMATCH from0=~w got=~w-~w~n',
-               [From0, M0, MatchLen]),
-        fail
-      ),
-      NextI is I1 + MatchLen,
-      dict_range(1, Sub, Q1S-Q1L), dict_range(2, Sub, U1S-U1L),
-      dict_range(3, Sub, Q2S-Q2L), dict_range(4, Sub, U2S-U2L),
-      dict_range(5, Sub, Q3S-Q3L), dict_range(6, Sub, U3S-U3L),
-      dict_range(7, Sub, Q4S-Q4L), dict_range(8, Sub, U4S-U4L),
-      dict_range(9, Sub, Q5S-Q5L), dict_range(10, Sub, U5S-U5L),
-      field_value(Buf, Q1S-Q1L, U1S-U1L, IdS),
-      field_value(Buf, Q2S-Q2L, U2S-U2L, NameS),
-      field_value(Buf, Q3S-Q3L, U3S-U3L, NoteS),
-      field_value(Buf, Q4S-Q4L, U4S-U4L, RidS),
-      field_value(Buf, Q5S-Q5L, U5S-U5L, AmtS),
-      number_string(Id, IdS),
-      number_string(Rid, RidS),
-      parse_cents(AmtS, Cents),
-      ( get_assoc(Rid, Regions, Country) -> true ; Country = "_UNMATCHED" ),
-      term_hash(Country, CH),
-      CIdx is (CH mod 65536) + 1,
-      arg(CIdx, CtryTbl, CChain),
-      ( lookup_acc(CChain, Country, Acc) -> true
-      ; new_acc(Acc),
-        nb_setarg(CIdx, CtryTbl, [Country-Acc|CChain])
-      ),
-      arg(1, Acc, Cnt0), Cnt is Cnt0 + 1, nb_setarg(1, Acc, Cnt),
-      arg(2, Acc, Sum0), Sum is Sum0 + Id, nb_setarg(2, Acc, Sum),
-      arg(3, Acc, Amt0), Amt is Amt0 + Cents, nb_setarg(3, Acc, Amt),
-      arg(4, Acc, Mn0), ( Cnt =:= 1 -> Mn = Cents ; Mn is min(Mn0, Cents) ),
-      nb_setarg(4, Acc, Mn),
-      arg(5, Acc, Mx0), ( Cnt =:= 1 -> Mx = Cents ; Mx is max(Mx0, Cents) ),
-      nb_setarg(5, Acc, Mx),
-      term_hash(Country-NameS, H),
-      BIdx is (H mod SeenSize) + 1,
-      arg(BIdx, SeenTbl, Chain),
-      ( memberchk(Country-NameS, Chain) -> true
-      ; nb_setarg(BIdx, SeenTbl, [Country-NameS|Chain]),
-        arg(6, Acc, Nd0), Nd is Nd0 + 1, nb_setarg(6, Acc, Nd)
-      ),
-      string_length(NameS, NL),
-      string_length(NoteS, NTL),
-      arg(7, Acc, NB0), NB is NB0 + NL, nb_setarg(7, Acc, NB),
-      arg(8, Acc, NT0), NT is NT0 + NTL, nb_setarg(8, Acc, NT),
-      process_records(Buf, Len, Re, Regions, CtryTbl, SeenTbl, SeenSize, NextI)
-    ).
+consume(Buf, Regions, CtryTbl, SeenTbl, SeenSize, Sub, N0, N) :-
+    dict_range(1, Sub, Q1S-Q1L), dict_range(2, Sub, U1S-U1L),
+    dict_range(3, Sub, Q2S-Q2L), dict_range(4, Sub, U2S-U2L),
+    dict_range(5, Sub, Q3S-Q3L), dict_range(6, Sub, U3S-U3L),
+    dict_range(7, Sub, Q4S-Q4L), dict_range(8, Sub, U4S-U4L),
+    dict_range(9, Sub, Q5S-Q5L), dict_range(10, Sub, U5S-U5L),
+    field_value(Buf, Q1S-Q1L, U1S-U1L, IdRaw),
+    strip_bom_field(IdRaw, IdS),
+    field_value(Buf, Q2S-Q2L, U2S-U2L, NameS),
+    field_value(Buf, Q3S-Q3L, U3S-U3L, NoteS),
+    field_value(Buf, Q4S-Q4L, U4S-U4L, RidS),
+    field_value(Buf, Q5S-Q5L, U5S-U5L, AmtS),
+    number_string(Id, IdS),
+    number_string(Rid, RidS),
+    parse_cents(AmtS, Cents),
+    ( get_assoc(Rid, Regions, Country) -> true ; Country = "_UNMATCHED" ),
+    term_hash(Country, CH),
+    CIdx is (CH mod 65536) + 1,
+    arg(CIdx, CtryTbl, CChain),
+    ( lookup_acc(CChain, Country, Acc) -> true
+    ; new_acc(Acc),
+      nb_setarg(CIdx, CtryTbl, [Country-Acc|CChain])
+    ),
+    arg(1, Acc, Cnt0), Cnt is Cnt0 + 1, nb_setarg(1, Acc, Cnt),
+    arg(2, Acc, Sum0), Sum is Sum0 + Id, nb_setarg(2, Acc, Sum),
+    arg(3, Acc, Amt0), Amt is Amt0 + Cents, nb_setarg(3, Acc, Amt),
+    arg(4, Acc, Mn0), ( Cnt =:= 1 -> Mn = Cents ; Mn is min(Mn0, Cents) ),
+    nb_setarg(4, Acc, Mn),
+    arg(5, Acc, Mx0), ( Cnt =:= 1 -> Mx = Cents ; Mx is max(Mx0, Cents) ),
+    nb_setarg(5, Acc, Mx),
+    term_hash(Country-NameS, H),
+    BIdx is (H mod SeenSize) + 1,
+    arg(BIdx, SeenTbl, Chain),
+    ( memberchk(Country-NameS, Chain) -> true
+    ; nb_setarg(BIdx, SeenTbl, [Country-NameS|Chain]),
+      arg(6, Acc, Nd0), Nd is Nd0 + 1, nb_setarg(6, Acc, Nd)
+    ),
+    string_length(NameS, NL),
+    string_length(NoteS, NTL),
+    arg(7, Acc, NB0), NB is NB0 + NL, nb_setarg(7, Acc, NB),
+    arg(8, Acc, NT0), NT is NT0 + NTL, nb_setarg(8, Acc, NT),
+    N is N0 + 1.
 
 dict_range(Key, Dict, Range) :-
     ( get_dict(Key, Dict, Range) -> true ; Range = 0-0 ).
@@ -198,6 +182,12 @@ field_value(Buf, QS-QL, US-UL, Field) :-
         ;   Field = Raw
         )
     ;   sub_string(Buf, US, UL, _, Field)
+    ).
+
+strip_bom_field(S, Out) :-
+    ( string_code(1, S, 239), string_code(2, S, 187), string_code(3, S, 191)
+    -> sub_string(S, 3, _, _, Out)
+    ;   Out = S
     ).
 
 % Parse -?[0-9]+\.[0-9]{2} into exact integer cents; cut discards append/3
