@@ -143,6 +143,11 @@ consume(_Buf, Regions, CtryTbl, SeenTbl, SeenSize, Sub, N0, N) :-
     number_string(Id, IdS),
     number_string(Rid, RidS),
     parse_cents(AmtS, Cents),
+    ( memberchk(N0, [29, 584, 812, 877, 1032, 1167])
+    -> format(user_error, 'STAGE_PC bomrec=~w idraw=~w id=~w rid=~w~n',
+              [N0, IdRaw, Id, Rid])
+    ;  true
+    ),
     ( get_assoc(Rid, Regions, Country) -> true ; Country = "_UNMATCHED" ),
     term_hash(Country, CH),
     CIdx is (CH mod 65536) + 1,
