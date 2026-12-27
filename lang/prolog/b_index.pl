@@ -129,7 +129,12 @@ flush_token(Cur, [A]) :-
     nb_setval(last_step, tok_reverse),
     reverse(Cur, RC),
     nb_setval(last_step, tok_atom_codes),
-    atom_codes(A, RC).
+    (   atom_codes(A, RC)
+    ->  true
+    ;   length(RC, Len),
+        format(user_error, 'ATOM_FAIL len=~w head=~w~n', [Len, RC]),
+        fail
+    ).
 
 pairs_for_doc([], _, Tail, Tail).
 pairs_for_doc([T|Ts], DocId, [T-DocId|L0], L) :-
