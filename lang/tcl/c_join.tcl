@@ -81,8 +81,9 @@ while {$pos < $total} {
         incr pos
     } else {
         set m [match_at $buf $pos {[^,\r\n]*}]
-        set name [string range $buf $pos [expr {[lindex $m 1] - 1}]]
-        set pos [expr {[lindex $m 1] + 1}]
+        set e [lindex $m 1]
+        set name [string range $buf $pos [expr {$e - 1}]]
+        if {$e < $pos} { incr pos } else { set pos [expr {$e + 1}] }
     }
 
     # note field (quoted or unquoted), then comma
@@ -96,8 +97,9 @@ while {$pos < $total} {
         incr pos
     } else {
         set m [match_at $buf $pos {[^,\r\n]*}]
-        set note [string range $buf $pos [expr {[lindex $m 1] - 1}]]
-        set pos [expr {[lindex $m 1] + 1}]
+        set e [lindex $m 1]
+        set note [string range $buf $pos [expr {$e - 1}]]
+        if {$e < $pos} { incr pos } else { set pos [expr {$e + 1}] }
     }
 
     # region_id

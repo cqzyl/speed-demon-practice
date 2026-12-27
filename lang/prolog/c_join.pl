@@ -111,7 +111,7 @@ parse_cents(S, Cents) :-
 % Modes: 0 = field start, 1 = inside quotes, 2 = unquoted, 3 = after quote.
 scan_record(S, Len, I, Mode, Cur, FRev, Fields, NextI) :-
     ( I > Len ->
-        ( Mode =:= 1 -> throw(unclosed_quote)
+        ( Mode =:= 2 -> throw(error(csv_parse(unclosed_quote), _))
         ; finish_at_eof(Mode, Cur, FRev, Fields), NextI is Len + 1 )
     ;   string_code(I, S, C),
         ( C =:= 10 ; C =:= 13 ),
@@ -129,7 +129,7 @@ finish_at_eof(Mode, Cur, FRev, Fields) :-
     push_field(Mode, Cur, FRev, FRev1),
     reverse(FRev1, Fields).
 
-push_field(1, _, _, _) :- throw(unclosed_quote).
+push_field(2, _, _, _) :- throw(error(csv_parse(unclosed_quote), _)).
 push_field(Mode, Cur, FRev, FRev1) :-
     ( Mode =:= 0, Cur == [] -> FRev1 = FRev
     ; reverse(Cur, FieldCodes), string_codes(Field, FieldCodes), FRev1 = [Field|FRev]
@@ -151,7 +151,7 @@ step(3, 34, _, _, Cur, FRev, 1, [34|Cur], FRev) :- !.
 step(3, 44, _, _, Cur, FRev, 0, [], [Field|FRev]) :-
     !, reverse(Cur, Codes), string_codes(Field, Codes).
 step(3, C, _, _, _, _, _, _, _) :-
-    throw(bad_after_quote(C)).
+    throw(error(csv_parse(bad_after_quote(C)), _)).
 
 fmt_cents(C, Str) :-
     ( C < 0 -> Sign = "-", A is -C ; Sign = "", A = C ),
