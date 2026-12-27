@@ -1,4 +1,4 @@
-# Speed Demon II practice — Algol 68 Genie toolchain smoke (interpreted mode only).
+# Speed Demon II practice: Algol 68 Genie toolchain smoke (interpreted mode only). #
 BEGIN
     print(("algol68g smoke ok", newline))
 END

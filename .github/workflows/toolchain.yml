@@ -54,7 +54,7 @@ jobs:
               swipl -q -f lang/prolog/smoke.pl -- .data/a/tiny-seed1/requests.log
               ;;
             algol68)
-              a68g --version | head -2
+              (a68g --version 2>&1 || true) | head -2
               a68g lang/algol68/smoke.a68
               ;;
           esac
