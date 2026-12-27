@@ -157,16 +157,28 @@ jobs:
       - name: Official reference vs Algol 68 Genie (byte-exact)
         shell: bash
         run: |
-          set -euo pipefail
           (a68g --version 2>&1 || true) | head -2
           python3 -c "import sys; sys.path.insert(0,'reference'); import a_ingest; a_ingest.main('.data/a/tiny-seed1','.out/ref_tiny'); a_ingest.main('.data/a/sample-seed1','.out/ref_sample')"
           mkdir -p .out/a68_tiny .out/a68_sample
-          time (printf '%s %s\n' .data/a/tiny-seed1 .out/a68_tiny | a68g --heap 512M lang/algol68/a_ingest.a68)
-          time (printf '%s %s\n' .data/a/sample-seed1 .out/a68_sample | a68g --heap 512M lang/algol68/a_ingest.a68)
-          cmp .out/ref_tiny/summary.txt .out/a68_tiny/summary.txt
-          cmp .out/ref_sample/summary.txt .out/a68_sample/summary.txt
-          echo "TINY_SHA $(sha256sum .out/a68_tiny/summary.txt | cut -d' ' -f1)"
-          echo "SAMPLE_SHA $(sha256sum .out/a68_sample/summary.txt | cut -d' ' -f1)"
-          [ "$(sha256sum .out/a68_tiny/summary.txt | cut -d' ' -f1)" = "c24fa507c963eaeac9224fd8435019b4f4e8c002ece7e32f316681a3957eb92f" ]
-          [ "$(sha256sum .out/a68_sample/summary.txt | cut -d' ' -f1)" = "ca6311bbeb536fa55d85265bf6fd3d24cc9586f13de1ac73bd2a23ac3893aac3" ]
-          echo "ALGOL68_TRACK_A_BYTE_EXACT_PASS"
+          set +e
+          (
+            set -euo pipefail
+            echo "=== TINY ==="
+            time (printf '%s %s\n' .data/a/tiny-seed1 .out/a68_tiny | a68g --heap 512M lang/algol68/a_ingest.a68)
+            echo "=== SAMPLE ==="
+            time (printf '%s %s\n' .data/a/sample-seed1 .out/a68_sample | a68g --heap 512M lang/algol68/a_ingest.a68)
+            echo "=== CMP ==="
+            cmp .out/ref_tiny/summary.txt .out/a68_tiny/summary.txt
+            cmp .out/ref_sample/summary.txt .out/a68_sample/summary.txt
+            echo "TINY_SHA $(sha256sum .out/a68_tiny/summary.txt | cut -d' ' -f1)"
+            echo "SAMPLE_SHA $(sha256sum .out/a68_sample/summary.txt | cut -d' ' -f1)"
+            [ "$(sha256sum .out/a68_tiny/summary.txt | cut -d' ' -f1)" = "c24fa507c963eaeac9224fd8435019b4f4e8c002ece7e32f316681a3957eb92f" ]
+            [ "$(sha256sum .out/a68_sample/summary.txt | cut -d' ' -f1)" = "ca6311bbeb536fa55d85265bf6fd3d24cc9586f13de1ac73bd2a23ac3893aac3" ]
+            echo "ALGOL68_TRACK_A_BYTE_EXACT_PASS"
+          ) > .out/diag.txt 2>&1
+          rc=$?
+          cat .out/diag.txt
+          if [ "$rc" -ne 0 ]; then
+            tail -20 .out/diag.txt | cut -c1-280 | while IFS= read -r line; do echo "::error::$line"; done
+            exit "$rc"
+          fi
