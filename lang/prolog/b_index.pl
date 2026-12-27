@@ -132,7 +132,7 @@ flush_token(Cur, [A]) :-
     (   atom_codes(A, RC)
     ->  true
     ;   length(RC, Len),
-        format(user_error, 'ATOM_FAIL len=~w head=~w~n', [Len, RC]),
+        format(user_error, 'ATOM_FAIL cur=~w len=~w rc=~w~n', [Cur, Len, RC]),
         fail
     ).
 
