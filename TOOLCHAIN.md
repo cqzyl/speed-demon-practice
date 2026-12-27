@@ -18,6 +18,7 @@ during the race" risk ahead of that date.
 | Path | What it is |
 |---|---|
 | `lang/perl/a_ingest.pl` | Track A (Ingest) in stock Perl (no XS, no C modules) |
+| `lang/perl/b_index.pl` | Track B (Index) in stock Perl (inverted hash index + boolean left-to-right + exact phrase scan) |
 | `lang/tcl/a_ingest.tcl` | Track A in stock Tcl (core only; `\x01` composite key, `lsort -ascii`/`-integer`) |
 | `lang/prolog/a_ingest.pl` | Track A in ISO SWI-Prolog (`keysort`/2 + `group_pairs_by_key`/2 + `msort`/2) |
 | `lang/algol68/a_ingest.a68` | Track A in Algol 68 Genie (integer-index rank tables + in-place heapsort, `LONG INT` latencies) |
@@ -39,11 +40,14 @@ reference on seed-1 tiny and seed-1 sample:
 | `52047252016` | `8819724` | 5/5 PASS | `perl-track-a` + 4 smoke |
 | `52052186239` | `7c0f645` | 6/6 PASS | `perl-track-a`, `tcl-track-a` + 4 smoke |
 | `52053421183` | `9e55570` | 7/7 PASS | `perl/tcl/prolog-track-a` + 4 smoke |
-| **`52055223657`** | **`e5a6288`** | **8/8 PASS** | **`perl/tcl/prolog/algol68-track-a` + 4 smoke** |
+| `52055223657` | `e5a6288` | 8/8 PASS | `perl/tcl/prolog/algol68-track-a` + 4 smoke |
+| **`52055755395`** | **`e71dc2f`** | **9/9 PASS** | **`perl-track-b` (tiny `dcdad7ce…`, sample `eeeec1e9…`) + 4 Track A gates + 4 smoke** |
 
 - `algol68-track-a` job wall time ≈96 s on ubuntu-24.04 (includes 32 s data
   generation + reference run + tiny/sample a68g runs); pure runtime not separately
   measured.
+- Perl Track B local (Git Perl 5.36 `D:/development/Git/usr/bin/perl.exe`):
+  tiny and sample byte-identical to `track-b/b_index.py`; sample ≈15.6 s.
 - **Local receipts** (Windows, no Docker): Git Perl 5.36 sample ≈1.5 s; official
   WIN32 `a68g` 2.8.4 (workspace-local `_tools/`, not system-installed) ran seed-1
   sample (310,000 lines) in ≈193 s with byte-identical normalized output
@@ -75,13 +79,14 @@ reference on seed-1 tiny and seed-1 sample:
 - No memory or timing baseline on the 2027 official images; no `check.py` container
   run for these languages yet (2026 allowlist has no image for them; Dockerfile +
   `check.py` re-run deferred to 01-27 with the official images).
-- Tracks B/C/D in these four languages are not started; five start lights, 01-27
-  final rules, race results and prize payout remain unverified.
+- Tracks B/C/D in Tcl, SWI-Prolog and Algol 68 are not started, and Tracks C/D in
+  Perl are not started; five start lights, 01-27 final rules, race results and prize
+  payout remain unverified.
 
 ## Next
 
-1. Port **Track B (Index)** to the four languages, starting with Perl, reusing the
-   tiny+sample byte-exact gate pattern against `reference/b_index.py` (CI B baseline
-   `eeeec1e9…`).
+1. Port **Track B (Index)** to Tcl, SWI-Prolog and Algol 68 Genie, reusing the
+   tiny+sample byte-exact gate pattern against `track-b/b_index.py` (baselines
+   `dcdad7ce…` / `eeeec1e9…`).
 2. 2027-01-27: reconcile runtimes/rules with the published harness, re-baseline on
    the official images, then finish Tracks C/D and performance/memory tuning.
