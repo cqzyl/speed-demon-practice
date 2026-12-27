@@ -1,0 +1,157 @@
+# Speed Demon II practice — Track A (Ingest) in Algol 68 Genie (a68g).
+#
+#   printf '%s %s\n' <data_dir> <out_dir> | a68g -O2 lang/algol68/a_ingest.a68
+#
+# Reads <data_dir>/requests.log and writes <out_dir>/summary.txt, byte-for-byte
+# equivalent to the official naive reference (reference/a_ingest.py):
+#   * hour bucket = fixed-width ISO-8601 prefix ts[1:13] . ":00:00Z"
+#   * 5xx = three-digit status whose first char is "5"
+#   * nearest-rank percentiles: rank = (p*n + 99) % 100, 1-indexed
+#   * order: heap sort on key = hour . " " . endpoint (hour is fixed width, so
+#     ASCII lexicographic order agrees with Python's (hour, endpoint) order)
+#
+# Strategy: one preallocated record array + in-place heapsort, avoiding a large
+# per-group hash table (a68g handle limits) and avoiding O(n^2) array appends.
+#
+# Toolchain note (2026-12-27): this is a practice-repo artefact only. The 2027
+# race images (pinned, built from source) are published 2027-01-27; nothing here
+# may be pushed to the 2027 car repository before the kickoff.
+
+MODE REC = STRUCT(STRING key, INT lat, INT err);
+
+PROC parse int = (STRING s) INT:
+  ( INT v := 0;
+    FOR i FROM LWB s TO UPB s DO v := v * 10 + (ABS s[i] - ABS "0") OD;
+    v
+  );
+
+PROC split 2 = (STRING s, REF STRING a, REF STRING b) VOID:
+  ( INT p := 0;
+    FOR i FROM LWB s TO UPB s DO
+      IF s[i] = " " AND p = 0 THEN p := i FI
+    OD;
+    a := s[LWB s : p - 1];
+    b := s[p + 1 : UPB s]
+  );
+
+PROC sift rec = (REF []REC a, INT root, INT n) VOID:
+  ( INT r := root;
+    BOOL done := FALSE;
+    WHILE NOT done DO
+      INT child := 2 * r;
+      IF child > n THEN done := TRUE
+      ELSE
+        IF child < n THEN
+          IF key OF a[child + 1] > key OF a[child] THEN child +:= 1 FI
+        FI;
+        IF key OF a[child] > key OF a[r] THEN
+          REC tmp := a[r]; a[r] := a[child]; a[child] := tmp; r := child
+        ELSE done := TRUE
+        FI
+      FI
+    OD
+  );
+
+PROC sift int = (REF []INT a, INT root, INT n) VOID:
+  ( INT r := root;
+    BOOL done := FALSE;
+    WHILE NOT done DO
+      INT child := 2 * r;
+      IF child > n THEN done := TRUE
+      ELSE
+        IF child < n THEN
+          IF a[child + 1] > a[child] THEN child +:= 1 FI
+        FI;
+        IF a[child] > a[r] THEN
+          INT tmp := a[r]; a[r] := a[child]; a[child] := tmp; r := child
+        ELSE done := TRUE
+        FI
+      FI
+    OD
+  );
+
+BEGIN
+  STRING args;
+  get(stand in, (args, newline));
+  STRING data dir, out dir;
+  split 2(args, data dir, out dir);
+
+  STRING in path := data dir + "/requests.log";
+  STRING out path := out dir + "/summary.txt";
+
+  FILE fin;
+  IF open(fin, in path, stand in channel) /= 0 THEN
+    print(("cannot open ", in path, newline)); stop
+  FI;
+
+  [1 : 500000] REC recs;
+  INT n := 0;
+  on logical file end(fin, (REF FILE f) BOOL: GOTO eof input);
+  DO
+    STRING line;
+    get(fin, (line, newline));
+    INT linelen = UPB line;
+    INT p1 := 0, p2 := 0, p3 := 0, p4 := 0;
+    FOR i TO linelen DO
+      IF line[i] = " " THEN
+        IF p1 = 0 THEN p1 := i
+        ELIF p2 = 0 THEN p2 := i
+        ELIF p3 = 0 THEN p3 := i
+        ELIF p4 = 0 THEN p4 := i
+        FI
+      FI
+    OD;
+    IF p4 /= 0 THEN
+      STRING hour := line[1 : 13] + ":00:00Z";
+      STRING endpoint := line[p2 + 1 : p3 - 1];
+      STRING status := line[p3 + 1 : p4 - 1];
+      STRING lat str := line[p4 + 1 : linelen];
+      INT lat = parse int(lat str);
+      INT e := 0;
+      IF (UPB status - LWB status + 1) = 3 AND status[LWB status] = "5" THEN e := 1 FI;
+      n +:= 1;
+      recs[n] := (hour + " " + endpoint, lat, e)
+    FI
+  OD;
+eof input:
+  close(fin);
+
+  FOR i FROM n % 2 BY -1 TO 1 DO sift rec(recs, i, n) OD;
+  FOR i FROM n BY -1 TO 2 DO
+    REC tmp := recs[1]; recs[1] := recs[i]; recs[i] := tmp;
+    sift rec(recs, 1, i - 1)
+  OD;
+
+  FILE fout;
+  IF open(fout, out path, stand out channel) /= 0 THEN
+    print(("cannot open ", out path, newline)); stop
+  FI;
+
+  INT i := 1;
+  WHILE i <= n DO
+    STRING gkey := key OF recs[i];
+    INT j := i;
+    WHILE j <= n AND key OF recs[j] = gkey DO j +:= 1 OD;
+    INT cnt := j - i;
+    BEGIN
+      [1 : cnt] INT vals;
+      FOR k TO cnt DO vals[k] := lat OF recs[i + k - 1] OD;
+      FOR k FROM cnt % 2 BY -1 TO 1 DO sift int(vals, k, cnt) OD;
+      FOR k FROM cnt BY -1 TO 2 DO
+        INT tmp := vals[1]; vals[1] := vals[k]; vals[k] := tmp;
+        sift int(vals, 1, k - 1)
+      OD;
+      INT errs := 0;
+      FOR k FROM i TO j - 1 DO errs +:= err OF recs[k] OD;
+      INT ppm := (errs * 1000000) % cnt;
+      INT p50 = vals[(50 * cnt + 99) % 100];
+      INT p95 = vals[(95 * cnt + 99) % 100];
+      INT p99 = vals[(99 * cnt + 99) % 100];
+      put(fout, (gkey, " ", whole(cnt, 0), " ", whole(p50, 0), " ",
+                 whole(p95, 0), " ", whole(p99, 0), " ", whole(errs, 0), " ",
+                 whole(ppm, 0), newline))
+    END;
+    i := j
+  OD;
+  close(fout)
+END

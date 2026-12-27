@@ -1,4 +1,4 @@
-name: Four-language toolchain smoke + Perl/Tcl/Prolog Track A
+name: Four-language toolchain smoke + Perl/Tcl/Prolog/Algol68 Track A
 
 # 2027 race images (Perl / SWI-Prolog / Algol 68 Genie / Tcl) are built from source
 # and published 2027-01-27. Until then this workflow verifies the practice toolchain
@@ -142,3 +142,31 @@ jobs:
           [ "$(sha256sum .out/prolog_tiny/summary.txt | cut -d' ' -f1)" = "c24fa507c963eaeac9224fd8435019b4f4e8c002ece7e32f316681a3957eb92f" ]
           [ "$(sha256sum .out/prolog_sample/summary.txt | cut -d' ' -f1)" = "ca6311bbeb536fa55d85265bf6fd3d24cc9586f13de1ac73bd2a23ac3893aac3" ]
           echo "PROLOG_TRACK_A_BYTE_EXACT_PASS"
+
+  algol68-track-a:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Algol 68 Genie
+        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends algol68g
+      - name: Generate seed-1 tiny and sample Track A data
+        run: |
+          python3 generators/a_ingest.py --seed 1 --scale tiny --out .data/a/tiny-seed1
+          python3 generators/a_ingest.py --seed 1 --scale sample --out .data/a/sample-seed1
+      - name: Official reference vs Algol 68 Genie (byte-exact)
+        shell: bash
+        run: |
+          set -euo pipefail
+          (a68g --version 2>&1 || true) | head -2
+          python3 -c "import sys; sys.path.insert(0,'reference'); import a_ingest; a_ingest.main('.data/a/tiny-seed1','.out/ref_tiny'); a_ingest.main('.data/a/sample-seed1','.out/ref_sample')"
+          mkdir -p .out/a68_tiny .out/a68_sample
+          time (printf '%s %s\n' .data/a/tiny-seed1 .out/a68_tiny | a68g -O2 --heap 512M --frame 64M lang/algol68/a_ingest.a68)
+          time (printf '%s %s\n' .data/a/sample-seed1 .out/a68_sample | a68g -O2 --heap 512M --frame 64M lang/algol68/a_ingest.a68)
+          cmp .out/ref_tiny/summary.txt .out/a68_tiny/summary.txt
+          cmp .out/ref_sample/summary.txt .out/a68_sample/summary.txt
+          echo "TINY_SHA $(sha256sum .out/a68_tiny/summary.txt | cut -d' ' -f1)"
+          echo "SAMPLE_SHA $(sha256sum .out/a68_sample/summary.txt | cut -d' ' -f1)"
+          [ "$(sha256sum .out/a68_tiny/summary.txt | cut -d' ' -f1)" = "c24fa507c963eaeac9224fd8435019b4f4e8c002ece7e32f316681a3957eb92f" ]
+          [ "$(sha256sum .out/a68_sample/summary.txt | cut -d' ' -f1)" = "ca6311bbeb536fa55d85265bf6fd3d24cc9586f13de1ac73bd2a23ac3893aac3" ]
+          echo "ALGOL68_TRACK_A_BYTE_EXACT_PASS"
