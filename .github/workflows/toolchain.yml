@@ -160,6 +160,8 @@ jobs:
           (a68g --version 2>&1 || true) | head -2
           python3 -c "import sys; sys.path.insert(0,'reference'); import a_ingest; a_ingest.main('.data/a/tiny-seed1','.out/ref_tiny'); a_ingest.main('.data/a/sample-seed1','.out/ref_sample')"
           mkdir -p .out/a68_tiny .out/a68_sample
+          : > .out/a68_tiny/summary.txt
+          : > .out/a68_sample/summary.txt
           set +e
           (
             set -euo pipefail
