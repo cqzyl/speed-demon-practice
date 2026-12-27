@@ -27,9 +27,12 @@ main_body :-
     skip_bom(Buf, Len, 1, AfterBom),
     skip_header(Buf, Len, AfterBom, Start),
     empty_assoc(Empty),
+    TblSize = 1048576,
+    functor(SeenTbl, seen, TblSize),
+    init_nil(TblSize, SeenTbl),
     nb_setval(pc_rec, Start),
-    ( catch(process_records(Buf, Len, Start, Regions, Empty, Empty, Empty,
-                            Aggs, _Seen, NBytes), E,
+    ( catch(process_records(Buf, Len, Start, Regions, Empty, SeenTbl, Empty,
+                            Aggs, NBytes), E,
             ( nb_getval(pc_rec, RE),
               format(user_error, 'STAGE_PC EXC rec_at=~w ~w~n', [RE, E]),
               halt(2) ))
@@ -67,6 +70,11 @@ new_acc(Acc) :-
     nb_setarg(4, Acc, 0), nb_setarg(5, Acc, 0),
     nb_setarg(6, Acc, 0), nb_setarg(7, Acc, 0).
 
+init_nil(I, Tbl) :-
+    ( I =< 0 -> true
+    ; nb_setarg(I, Tbl, []), I1 is I - 1, init_nil(I1, Tbl)
+    ).
+
 skip_bom(S, Len, I0, I) :-
     I1 is I0 + 1,
     I2 is I0 + 2,
@@ -92,8 +100,8 @@ skip_header(S, Len, I, Out) :-
         )
     ).
 
-process_records(S, Len, I0, Regions, A0, Seen0, NB0, A, Seen, NB) :-
-    ( I0 > Len -> A = A0, Seen = Seen0, NB = NB0
+process_records(S, Len, I0, Regions, A0, SeenTbl, NB0, A, NB) :-
+    ( I0 > Len -> A = A0, NB = NB0
     ; nb_setval(pc_rec, I0),
       skip_bom(S, Len, I0, I1),
       scan_record(S, Len, I1, 0, [], [], Fields, I2),
@@ -112,8 +120,11 @@ process_records(S, Len, I0, Regions, A0, Seen0, NB0, A, Seen, NB) :-
       nb_setarg(4, Acc, Mn),
       arg(5, Acc, Mx0), ( Cnt =:= 1 -> Mx = Cents ; Mx is max(Mx0, Cents) ),
       nb_setarg(5, Acc, Mx),
-      ( get_assoc(Country-NameS, Seen0, _) -> Seen1 = Seen0
-      ; put_assoc(Country-NameS, Seen0, true, Seen1),
+      term_hash(Country-NameS, H),
+      BIdx is (H mod 1048576) + 1,
+      arg(BIdx, SeenTbl, Chain),
+      ( memberchk(Country-NameS, Chain) -> true
+      ; nb_setarg(BIdx, SeenTbl, [Country-NameS|Chain]),
         arg(6, Acc, Nd0), Nd is Nd0 + 1, nb_setarg(6, Acc, Nd)
       ),
       string_length(NameS, NL),
@@ -121,7 +132,7 @@ process_records(S, Len, I0, Regions, A0, Seen0, NB0, A, Seen, NB) :-
       arg(7, Acc, NBc0), NBc is NBc0 + NL, nb_setarg(7, Acc, NBc),
       ( get_assoc(Country, NB0, NTOld) -> NTNew is NTOld + NTL ; NTNew = NTL ),
       put_assoc(Country, NB0, NTNew, NB1),
-      process_records(S, Len, I2, Regions, A1, Seen1, NB1, A, Seen, NB)
+      process_records(S, Len, I2, Regions, A1, SeenTbl, NB1, A, NB)
     ).
 
 % Parse -?[0-9]+\.[0-9]{2} into exact integer cents.
