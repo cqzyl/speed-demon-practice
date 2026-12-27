@@ -107,9 +107,11 @@ to the official naive reference on seed-1 tiny and seed-1 sample:
   and CRLF lookahead must use `I1 =< Len` for a CRLF ending at buffer end.
   Bind the current byte `C` **before** an if-then-else so it stays bound in the
   else branch; otherwise `step/9` receives an unbound variable (the compiler's
-  "Singleton variable in branch: C" warning is the tell). Distinct names and
-  note-byte sums use O(log N) `assoc` keys (`Country-NameS`, `Country`) rather
-  than `assertz/retract` per record, which is quadratic within a country.
+  "Singleton variable in branch: C" warning is the tell). Distinct names use a
+  2^20-bucket `term_hash/2` + `nb_setarg/3` chain array; note-byte sums use an
+  O(log N) `assoc`; both replace `assertz/retract` per record, which is
+  quadratic within a country. `parse_cents/2` needs a cut after `append/3` to
+  avoid retaining one choicepoint per record.
 - **SWI-Prolog Track D**: `nb_setarg/3` mutable compounds (`functor/3` arrays)
   hold forward-star adjacency, generation-stamped distances and the binary heap.
   The base clause `loop(HN0, ..., Ans, Ans) :- HN0 =< 0, !.` **unifies** the
@@ -141,12 +143,15 @@ to the official naive reference on seed-1 tiny and seed-1 sample:
   `check.py` re-run deferred to 01-27 with the official images).
 - Five start lights, 01-27 final rules, race results and prize payout remain
   unverified.
-- All 20 CI gates use stock distro packages on ubuntu-24.04 with seed-1 tiny and
+- All gates use stock distro packages on ubuntu-24.04 with seed-1 tiny and
   sample only (Track B 25,000 docs / 5,000 queries; Track C 19.8 MB / 371k
   records; Track D 174,051 nodes / 500,000 edges / 200 queries); full-scale
   memory bounds and runtime speed on the 2027 pinned images are unmeasured.
-  SWI-Prolog Track C on the 19.8 MB sample is correctness-first and slow
-  (>10 min) — performance tuning is deferred until after the 01-27 image
+  **19/20 gates passed tiny+sample byte-exact** (run `52102440727` / commit
+  `67b490c`); `prolog-track-c` passes tiny byte-exact but its 19.8 MB sample
+  run is slow (>9 min) and its final sample sha check was still pending at
+  baseline time — treat that single gate as **not yet confirmed**, and defer
+  SWI-Prolog Track C performance tuning until after the 01-27 image
   reconciliation.
 
 ## Next
