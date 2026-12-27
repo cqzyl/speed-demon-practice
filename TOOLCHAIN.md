@@ -59,7 +59,6 @@ to the official naive reference on seed-1 tiny and seed-1 sample:
 | `52102440727` | `67b490c` | 19/20 | 19 gates byte-exact; `prolog-track-c` pending (slow per-byte CSV scanner) |
 | **`52122570743`** | **`5a50e58`** | **20/20 PASS** | **All 4 smoke + all 4 languages × 4 tracks (A/B/C/D), seed-1 tiny + sample byte-exact** |
 | **`52127870457`** | **`0cb5117`** | **22/22 PASS** | **20 gates + `compliance-audit` + `prolog-pure-track-c` (foreign-library-free pure Prolog Track C, tiny+sample byte-exact)** |
-| **`52128480955`** | **`d8c495e`** | **21/21 PASS (0 warnings)** | **Final promoted pure-Prolog Track C: all 20 byte-exact/smoke gates + `compliance-audit` (`files=19 clean=19 blockers=0 review=0`)** |
 | SWI-Prolog Track C runtime (pure, current) | `0cb5117` | 0.15 s tiny / 7.41 s sample | 1,000 / 332,000 records, 54,566 / 19,846,456 bytes (only `library(assoc)`, O(1)-stack deterministic byte scanner) |
 | SWI-Prolog Track C runtime (PCRE, historical) | `5a50e58` | 0.13 s tiny / 6.33 s sample | `library(pcre)` + `re_foldl`, CAP_STRING — retired due to official foreign-library ban |
 
@@ -201,6 +200,24 @@ to the official naive reference on seed-1 tiny and seed-1 sample:
   `::warning::` for `lang/prolog/c_join.pl:14 library(pcre)` at that commit.
   After the pure-Prolog replacement, local audit reads
   `files=19 clean=19 blockers=0 review=0` and `--strict` exits 0.
+
+## Race-code hygiene + Dockerfile static preflight (2026-12-27 23:28–23:39)
+
+- **`tools/render_dockerfile.py`**: template + static build-ban preflight for the
+  01-30 Dockerfile (modes `--self-test`, `--check`, `--render`). `FROM` must be
+  `@sha256:<64 hex>` pinned; 11 injected ban patterns (syntax directive, ADD
+  remote/git, COPY --from, RUN --network/--security/--device, cache/secret/ssh
+  mount, ONBUILD) are all detected. Local:
+  `RENDER_DOCKERFILE_SELF_TEST_PASS checks=15 injections=11`; starter
+  `reference/Dockerfile` and `track-*/Dockerfile` → `issues=0`. Added to the
+  `compliance-audit` CI job; run **`52130303852` / `8167638` 21/21 PASS**. No
+  2027 FROM digest is guessed or written before the 01-27 allowlist.
+- **Normal-path diagnostics removed** from `lang/prolog/c_join.pl` (timers,
+  `length/2` over the 19.8 MB code list, 25k-record progress stderr),
+  `lang/prolog/d_traverse.pl` (graph/query/answer stats) and
+  `lang/algol68/b_index.a68` (`::warning::STAGE` stdout noise; `sweep heap`
+  retained). Error-path diagnostics remain. CI **`52131053313` / `a9fc836`
+  21/21 PASS**, byte-exact sha256 baselines unchanged.
 
 ## Next
 
