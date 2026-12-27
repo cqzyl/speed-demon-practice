@@ -55,10 +55,7 @@ main :-
     halt(1).
 
 read_docs(In, DocId, Pairs0, Pairs) :-
-    (   DocId mod 200 =:= 0
-    ->  format(user_error, 'stage:doc ~d~n', [DocId])
-    ;   true
-    ),
+    format(user_error, 'stage:doc ~d~n', [DocId]),
     read_line_to_string(In, Line),
     (   Line == end_of_file
     ->  Pairs0 = Pairs
