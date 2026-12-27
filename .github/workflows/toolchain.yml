@@ -289,6 +289,6 @@ jobs:
           rc=$?
           cat .out/diag_pb.txt
           if [ "$rc" -ne 0 ]; then
-            tail -20 .out/diag_pb.txt | cut -c1-280 | while IFS= read -r line; do echo "::error::$line"; done
+            tail -60 .out/diag_pb.txt | cut -c1-280 | while IFS= read -r line; do echo "::error::$line"; done
             exit "$rc"
           fi
