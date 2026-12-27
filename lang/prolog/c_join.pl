@@ -61,6 +61,11 @@ main_body :-
     format(user_error, 'STAGE_PC records=~w processed in ~2f s~n', [NRec, D1]),
     collect_countries(TblSize, CtryTbl, 1, [], Pairs0),
     keysort(Pairs0, Pairs),
+    ( Pairs = [FK-FAcc|_]
+    -> arg(1, FAcc, FCnt), arg(2, FAcc, FId), arg(3, FAcc, FAmt),
+       format(user_error, 'STAGE_PC first_out=~w ~w ~w ~w~n', [FK, FCnt, FId, FAmt])
+    ;  true
+    ),
     setup_call_cleanup(
         open(OutPath, write, Out, [encoding(octet)]),
         forall(member(Key-Acc, Pairs), emit_line(Out, Key, Acc)),
