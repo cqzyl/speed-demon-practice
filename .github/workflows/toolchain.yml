@@ -657,4 +657,10 @@ jobs:
           for f in d['findings']:
               print(f"::warning::[{f['severity']}] {f['file']}:{f['line']} {f['kind']} -> {f['token']}")
           print(f"COMPLIANCE_AUDIT blockers={d['blocker_count']} review={d['review_count']}")
-          PY
+      - name: Dockerfile build-ban template self-test (01-27 digest not yet published)
+        shell: bash
+        run: |
+          python3 tools/render_dockerfile.py --self-test
+          for f in reference/Dockerfile track-*/Dockerfile; do
+            python3 tools/render_dockerfile.py --check "$f"
+          done
