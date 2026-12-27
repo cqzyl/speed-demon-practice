@@ -1,4 +1,4 @@
-name: Four-language toolchain smoke + Track A/B/D byte-exact gates
+name: Four-language toolchain smoke + Track A/B/C/D byte-exact gates
 
 # 2027 race images (Perl / SWI-Prolog / Algol 68 Genie / Tcl) are built from source
 # and published 2027-01-27. Until then this workflow verifies the practice toolchain
@@ -482,5 +482,113 @@ jobs:
           cat .out/diag_ad.txt
           if [ "$rc" -ne 0 ]; then
             { head -5 .out/diag_ad.txt; grep -iE "error|exception|undefined|syntax|failed" .out/diag_ad.txt | head -4; } | cut -c1-220 | while IFS= read -r line; do echo "::error::$line"; done
+            exit "$rc"
+          fi
+
+  perl-track-c:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Perl
+        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends perl
+      - name: Generate seed-1 tiny and sample Track C data
+        run: |
+          python3 generators/c_join.py --seed 1 --scale tiny --out .data/c/tiny-seed1
+          python3 generators/c_join.py --seed 1 --scale sample --out .data/c/sample-seed1
+      - name: Official reference vs Perl (byte-exact)
+        shell: bash
+        run: |
+          set -euo pipefail
+          perl -v | sed -n '2p'
+          python3 -c "import sys; sys.path.insert(0,'track-c'); import c_join; c_join.main('.data/c/tiny-seed1','.out/ref_c_tiny'); c_join.main('.data/c/sample-seed1','.out/ref_c_sample')"
+          mkdir -p .out/perl_c_tiny .out/perl_c_sample
+          time perl lang/perl/c_join.pl .data/c/tiny-seed1 .out/perl_c_tiny
+          time perl lang/perl/c_join.pl .data/c/sample-seed1 .out/perl_c_sample
+          cmp .out/ref_c_tiny/aggregates.txt .out/perl_c_tiny/aggregates.txt
+          cmp .out/ref_c_sample/aggregates.txt .out/perl_c_sample/aggregates.txt
+          echo "TINY_SHA $(sha256sum .out/perl_c_tiny/aggregates.txt | cut -d' ' -f1)"
+          echo "SAMPLE_SHA $(sha256sum .out/perl_c_sample/aggregates.txt | cut -d' ' -f1)"
+          [ "$(sha256sum .out/perl_c_tiny/aggregates.txt | cut -d' ' -f1)" = "e4e43bc39920e9d446c3fcd700fdd35b3959e9495c6aaa738491df38a1aed733" ]
+          [ "$(sha256sum .out/perl_c_sample/aggregates.txt | cut -d' ' -f1)" = "9035fed36823232dd41ae2d1b9d6d21aa7c73f49d8e95647e953a89d5ebe9a66" ]
+          echo "PERL_TRACK_C_BYTE_EXACT_PASS"
+
+  tcl-track-c:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Tcl
+        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends tcl
+      - name: Generate seed-1 tiny and sample Track C data
+        run: |
+          python3 generators/c_join.py --seed 1 --scale tiny --out .data/c/tiny-seed1
+          python3 generators/c_join.py --seed 1 --scale sample --out .data/c/sample-seed1
+      - name: Official reference vs Tcl (byte-exact)
+        shell: bash
+        run: |
+          echo "tcl=[info patchlevel]" | tclsh
+          python3 -c "import sys; sys.path.insert(0,'track-c'); import c_join; c_join.main('.data/c/tiny-seed1','.out/ref_c_tiny'); c_join.main('.data/c/sample-seed1','.out/ref_c_sample')"
+          mkdir -p .out/tcl_c_tiny .out/tcl_c_sample
+          set +e
+          (
+            set -euo pipefail
+            echo "=== TINY ==="
+            time tclsh lang/tcl/c_join.tcl .data/c/tiny-seed1 .out/tcl_c_tiny
+            echo "=== SAMPLE ==="
+            time tclsh lang/tcl/c_join.tcl .data/c/sample-seed1 .out/tcl_c_sample
+            echo "=== CMP ==="
+            cmp .out/ref_c_tiny/aggregates.txt .out/tcl_c_tiny/aggregates.txt
+            cmp .out/ref_c_sample/aggregates.txt .out/tcl_c_sample/aggregates.txt
+            echo "TINY_SHA $(sha256sum .out/tcl_c_tiny/aggregates.txt | cut -d' ' -f1)"
+            echo "SAMPLE_SHA $(sha256sum .out/tcl_c_sample/aggregates.txt | cut -d' ' -f1)"
+            [ "$(sha256sum .out/tcl_c_tiny/aggregates.txt | cut -d' ' -f1)" = "e4e43bc39920e9d446c3fcd700fdd35b3959e9495c6aaa738491df38a1aed733" ]
+            [ "$(sha256sum .out/tcl_c_sample/aggregates.txt | cut -d' ' -f1)" = "9035fed36823232dd41ae2d1b9d6d21aa7c73f49d8e95647e953a89d5ebe9a66" ]
+            echo "TCL_TRACK_C_BYTE_EXACT_PASS"
+          ) > .out/diag_tc.txt 2>&1
+          rc=$?
+          cat .out/diag_tc.txt
+          if [ "$rc" -ne 0 ]; then
+            tail -20 .out/diag_tc.txt | cut -c1-280 | while IFS= read -r line; do echo "::error::$line"; done
+            exit "$rc"
+          fi
+
+  prolog-track-c:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install SWI-Prolog
+        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends swi-prolog-nox
+      - name: Generate seed-1 tiny and sample Track C data
+        run: |
+          python3 generators/c_join.py --seed 1 --scale tiny --out .data/c/tiny-seed1
+          python3 generators/c_join.py --seed 1 --scale sample --out .data/c/sample-seed1
+      - name: Official reference vs SWI-Prolog (byte-exact)
+        shell: bash
+        run: |
+          swipl --version
+          python3 -c "import sys; sys.path.insert(0,'track-c'); import c_join; c_join.main('.data/c/tiny-seed1','.out/ref_c_tiny'); c_join.main('.data/c/sample-seed1','.out/ref_c_sample')"
+          mkdir -p .out/prolog_c_tiny .out/prolog_c_sample
+          set +e
+          (
+            set -euo pipefail
+            echo "=== TINY ==="
+            time swipl -q -f lang/prolog/c_join.pl -g main -t halt -- .data/c/tiny-seed1 .out/prolog_c_tiny
+            echo "=== SAMPLE ==="
+            time swipl -q -f lang/prolog/c_join.pl -g main -t halt -- .data/c/sample-seed1 .out/prolog_c_sample
+            echo "=== CMP ==="
+            cmp .out/ref_c_tiny/aggregates.txt .out/prolog_c_tiny/aggregates.txt
+            cmp .out/ref_c_sample/aggregates.txt .out/prolog_c_sample/aggregates.txt
+            echo "TINY_SHA $(sha256sum .out/prolog_c_tiny/aggregates.txt | cut -d' ' -f1)"
+            echo "SAMPLE_SHA $(sha256sum .out/prolog_c_sample/aggregates.txt | cut -d' ' -f1)"
+            [ "$(sha256sum .out/prolog_c_tiny/aggregates.txt | cut -d' ' -f1)" = "e4e43bc39920e9d446c3fcd700fdd35b3959e9495c6aaa738491df38a1aed733" ]
+            [ "$(sha256sum .out/prolog_c_sample/aggregates.txt | cut -d' ' -f1)" = "9035fed36823232dd41ae2d1b9d6d21aa7c73f49d8e95647e953a89d5ebe9a66" ]
+            echo "PROLOG_TRACK_C_BYTE_EXACT_PASS"
+          ) > .out/diag_pc.txt 2>&1
+          rc=$?
+          cat .out/diag_pc.txt
+          if [ "$rc" -ne 0 ]; then
+            { head -5 .out/diag_pc.txt; grep -iE "error|exception|undefined|syntax|failed" .out/diag_pc.txt | head -4; } | cut -c1-220 | while IFS= read -r line; do echo "::error::$line"; done
             exit "$rc"
           fi
