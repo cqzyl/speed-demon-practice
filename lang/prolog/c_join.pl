@@ -132,7 +132,6 @@ process_records(Buf, Len, Re, Regions, CtryTbl, SeenTbl, SeenSize, I0) :-
         format(user_error, 'STAGE_PC NOMATCH from0=~w peek=~w~n', [From0, Peek]),
         fail
       ),
-      ( From0 =:= 34 -> format(user_error, 'STAGE_PC first_sub=~w~n', [Sub]) ; true ),
       get_dict(0, Sub, M0-MatchLen),
       ( M0 =:= From0, MatchLen > 0 -> true
       ; format(user_error, 'STAGE_PC BADMATCH from0=~w got=~w-~w~n',
@@ -188,9 +187,10 @@ dict_range(Key, Dict, Range) :-
 lookup_acc([Key-Acc|_], Key, Acc) :- !.
 lookup_acc([_|T], Key, Acc) :- lookup_acc(T, Key, Acc).
 
-% A matched quoted group has Start > 0; an unmatched range is 0-0.
+% A matched quoted group has Length > 0; unmatched groups have Length 0.
+% An empty quoted field "" and an empty unquoted field both produce "".
 field_value(Buf, QS-QL, US-UL, Field) :-
-    ( QS > 0 ->
+    ( QL > 0 ->
         sub_string(Buf, QS, QL, _, Raw),
         ( sub_string(Raw, _, _, _, "\"") ->
             split_string(Raw, "\"", "", Parts),
