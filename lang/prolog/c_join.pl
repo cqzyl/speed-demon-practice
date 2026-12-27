@@ -191,11 +191,17 @@ lookup_acc([_|T], Key, Acc) :- lookup_acc(T, Key, Acc).
 % field both produce "".
 field_str(Q, U, Field) :-
     ( Q == "" -> Field = U
-    ; sub_string(Q, _, _, _, "\"")
-      -> split_string(Q, "\"", "", Parts),
-         atomics_to_string(Parts, "\"", Field)
-    ;  Field = Q
+    ; unescape_dq(Q, Field)
     ).
+
+unescape_dq(Q, Field) :-
+    string_codes(Q, Codes),
+    unescape_codes(Codes, Out),
+    string_codes(Field, Out).
+
+unescape_codes([], []).
+unescape_codes([34, 34|T], [34|R]) :- !, unescape_codes(T, R).
+unescape_codes([C|T], [C|R]) :- unescape_codes(T, R).
 
 strip_bom_field(S, Out) :-
     ( string_code(1, S, 239), string_code(2, S, 187), string_code(3, S, 191)
