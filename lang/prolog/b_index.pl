@@ -34,7 +34,13 @@ main :-
     atomic_list_concat([DataDir, '/queries.txt'], QueriesPath),
     atomic_list_concat([OutDir, '/results.txt'], OutPath),
     open(DocsPath, read, DocsIn, [encoding(utf8)]),
-    catch(read_docs(DocsIn, 0, _Pairs0, Pairs),
+    nb_setval(last_step, open),
+    catch(( read_docs(DocsIn, 0, _Pairs0, Pairs)
+          ->  true
+          ;   nb_getval(last_step, Step),
+              format(user_error, 'FAIL_AT ~w~n', [Step]),
+              fail
+          ),
           Err,
           ( print_message(error, Err),
             writeln(user_error, 'stage:read_docs_exception'),
@@ -55,21 +61,29 @@ main :-
     halt(1).
 
 read_docs(In, DocId, Pairs0, Pairs) :-
-    format(user_error, 'stage:doc ~d~n', [DocId]),
+    nb_setval(last_step, read_line),
     read_line_to_string(In, Line),
     (   Line == end_of_file
     ->  Pairs0 = Pairs
-    ;   split_id_text(Line, IdCodes, Text),
+    ;   nb_setval(last_step, split_id),
+        split_id_text(Line, IdCodes, Text),
+        nb_setval(last_step, number_codes),
         number_codes(Expected, IdCodes),
         (   Expected =:= DocId
         ->  true
         ;   format(user_error, 'doc id out of order at ~d~n', [DocId]), halt(1)
         ),
+        nb_setval(last_step, lower),
         string_lower_ascii(Text, Lower),
+        nb_setval(last_step, assert_doc),
         assertz(doc_text(DocId, Lower)),
+        nb_setval(last_step, tokenize),
         tokenize(Lower, Tokens),
+        nb_setval(last_step, sort),
         sort(Tokens, Unique),
+        nb_setval(last_step, pairs),
         pairs_for_doc(Unique, DocId, Pairs0, Pairs1),
+        nb_setval(last_step, recurse),
         Next is DocId + 1,
         read_docs(In, Next, Pairs1, Pairs)
     ).
