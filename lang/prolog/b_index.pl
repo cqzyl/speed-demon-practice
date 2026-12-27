@@ -26,28 +26,14 @@
 :- dynamic doc_text/2.
 
 main :-
-    writeln(user_error, 'stage:start'),
     current_prolog_flag(argv, [DataDir, OutDir]),
     !,
-    writeln(user_error, 'stage:argv'),
     atomic_list_concat([DataDir, '/docs.txt'], DocsPath),
     atomic_list_concat([DataDir, '/queries.txt'], QueriesPath),
     atomic_list_concat([OutDir, '/results.txt'], OutPath),
     open(DocsPath, read, DocsIn, [encoding(utf8)]),
-    nb_setval(last_step, open),
-    catch(( read_docs(DocsIn, 0, _Pairs0, Pairs)
-          ->  true
-          ;   nb_getval(last_step, Step),
-              format(user_error, 'FAIL_AT ~w~n', [Step]),
-              fail
-          ),
-          Err,
-          ( print_message(error, Err),
-            writeln(user_error, 'stage:read_docs_exception'),
-            fail
-          )),
+    read_docs(DocsIn, 0, _Pairs0, Pairs),
     close(DocsIn),
-    writeln(user_error, 'stage:docs'),
     keysort(Pairs, Sorted),
     group_pairs_by_key(Sorted, Groups),
     forall(member(Term-Ids, Groups), assertz(postings(Term, Ids))),
@@ -61,29 +47,20 @@ main :-
     halt(1).
 
 read_docs(In, DocId, Pairs0, Pairs) :-
-    nb_setval(last_step, read_line),
     read_line_to_string(In, Line),
     (   Line == end_of_file
     ->  Pairs0 = Pairs
-    ;   nb_setval(last_step, split_id),
-        split_id_text(Line, IdCodes, Text),
-        nb_setval(last_step, number_codes),
+    ;   split_id_text(Line, IdCodes, Text),
         number_codes(Expected, IdCodes),
         (   Expected =:= DocId
         ->  true
         ;   format(user_error, 'doc id out of order at ~d~n', [DocId]), halt(1)
         ),
-        nb_setval(last_step, lower),
         string_lower_ascii(Text, Lower),
-        nb_setval(last_step, assert_doc),
         assertz(doc_text(DocId, Lower)),
-        nb_setval(last_step, tokenize),
         tokenize(Lower, Tokens),
-        nb_setval(last_step, sort),
         sort(Tokens, Unique),
-        nb_setval(last_step, pairs),
         pairs_for_doc(Unique, DocId, Pairs0, Pairs1),
-        nb_setval(last_step, recurse),
         Next is DocId + 1,
         read_docs(In, Next, Pairs1, Pairs)
     ).
@@ -103,38 +80,29 @@ string_lower_ascii(In, Out) :-
 lower_code(C, L) :- C >= 65, C =< 90, !, L is C + 32.
 lower_code(C, C).
 
+% Deterministic accumulator tokenizer; tokens end up in forward order.
 tokenize(Text, Tokens) :-
-    nb_setval(last_step, tok_codes),
     string_codes(Text, Codes),
-    nb_setval(last_step, tok_loop),
-    tok_loop(Codes, [], Tokens).
+    tok_loop(Codes, [], [], Rev),
+    reverse(Rev, Tokens).
 
-tok_loop([], Cur, Tokens) :-
-    nb_setval(last_step, tok_flush_final),
-    flush_token(Cur, Tokens).
-tok_loop([C|Cs], Cur, Tokens) :-
+tok_loop([], Cur, Acc0, Acc) :-
+    emit_cur(Cur, Acc0, Acc).
+tok_loop([C|Cs], Cur, Acc0, Acc) :-
     (   token_code(C, T)
-    ->  tok_loop(Cs, [T|Cur], Tokens)
-    ;   nb_setval(last_step, tok_flush_mid),
-        flush_token(Cur, Rest),
-        tok_loop(Cs, [], Rest)
+    ->  tok_loop(Cs, [T|Cur], Acc0, Acc)
+    ;   emit_cur(Cur, Acc0, Acc1),
+        tok_loop(Cs, [], Acc1, Acc)
     ).
 
 token_code(C, C) :- C >= 97, C =< 122.
 token_code(C, C) :- C >= 48, C =< 57.
 token_code(C, L) :- C >= 65, C =< 90, L is C + 32.
 
-flush_token([], []) :- !.
-flush_token(Cur, [A]) :-
-    nb_setval(last_step, tok_reverse),
+emit_cur([], Acc, Acc) :- !.
+emit_cur(Cur, Acc, [A|Acc]) :-
     reverse(Cur, RC),
-    nb_setval(last_step, tok_atom_codes),
-    (   atom_codes(A, RC)
-    ->  true
-    ;   length(RC, Len),
-        format(user_error, 'ATOM_FAIL cur=~w len=~w rc=~w~n', [Cur, Len, RC]),
-        fail
-    ).
+    atom_codes(A, RC).
 
 pairs_for_doc([], _, Tail, Tail).
 pairs_for_doc([T|Ts], DocId, [T-DocId|L0], L) :-
