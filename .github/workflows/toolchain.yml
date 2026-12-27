@@ -234,9 +234,9 @@ jobs:
           (
             set -euo pipefail
             echo "=== TINY ==="
-            time (printf '%s %s\n' .data/b/tiny-seed1 .out/tcl_b_tiny | tclsh lang/tcl/b_index.tcl)
+            time tclsh lang/tcl/b_index.tcl .data/b/tiny-seed1 .out/tcl_b_tiny
             echo "=== SAMPLE ==="
-            time (printf '%s %s\n' .data/b/sample-seed1 .out/tcl_b_sample | tclsh lang/tcl/b_index.tcl)
+            time tclsh lang/tcl/b_index.tcl .data/b/sample-seed1 .out/tcl_b_sample
             echo "=== CMP ==="
             cmp .out/ref_b_tiny/results.txt .out/tcl_b_tiny/results.txt
             cmp .out/ref_b_sample/results.txt .out/tcl_b_sample/results.txt
