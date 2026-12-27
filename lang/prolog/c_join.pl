@@ -61,11 +61,6 @@ main_body :-
     format(user_error, 'STAGE_PC records=~w processed in ~2f s~n', [NRec, D1]),
     collect_countries(TblSize, CtryTbl, 1, [], Pairs0),
     keysort(Pairs0, Pairs),
-    ( Pairs = [FK-FAcc|_]
-    -> arg(1, FAcc, FCnt), arg(2, FAcc, FId), arg(3, FAcc, FAmt),
-       format(user_error, 'STAGE_PC first_out=~w ~w ~w ~w~n', [FK, FCnt, FId, FAmt])
-    ;  true
-    ),
     setup_call_cleanup(
         open(OutPath, write, Out, [encoding(octet)]),
         forall(member(Key-Acc, Pairs), emit_line(Out, Key, Acc)),
@@ -148,17 +143,16 @@ consume(_Buf, Regions, CtryTbl, SeenTbl, SeenSize, Sub, N0, N) :-
     number_string(Rid, RidS),
     parse_cents(AmtS, Cents),
     ( get_assoc(Rid, Regions, Country) -> true ; Country = "_UNMATCHED" ),
-    ( N0 < 10
-    -> format(user_error, 'STAGE_PC rec=~w id=~w rid=~w cents=~w country=~w~n',
-              [N0, Id, Rid, Cents, Country])
-    ;  true
-    ),
     term_hash(Country, CH),
     CIdx is (CH mod 65536) + 1,
     arg(CIdx, CtryTbl, CChain),
     ( lookup_acc(CChain, Country, Acc) -> true
-    ; new_acc(Acc),
-      nb_setarg(CIdx, CtryTbl, [Country-Acc|CChain])
+    ; new_acc(Acc0),
+      % nb_setarg/3 copies the inserted value, so mutate the stored copy,
+      % not the local Acc0 (which would silently lose the first record).
+      nb_setarg(CIdx, CtryTbl, [Country-Acc0|CChain]),
+      arg(CIdx, CtryTbl, StoredChain),
+      lookup_acc(StoredChain, Country, Acc)
     ),
     arg(1, Acc, Cnt0), Cnt is Cnt0 + 1, nb_setarg(1, Acc, Cnt),
     arg(2, Acc, Sum0), Sum is Sum0 + Id, nb_setarg(2, Acc, Sum),
