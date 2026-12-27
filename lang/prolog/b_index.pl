@@ -34,7 +34,12 @@ main :-
     atomic_list_concat([DataDir, '/queries.txt'], QueriesPath),
     atomic_list_concat([OutDir, '/results.txt'], OutPath),
     open(DocsPath, read, DocsIn, [encoding(utf8)]),
-    read_docs(DocsIn, 0, _Pairs0, Pairs),
+    catch(read_docs(DocsIn, 0, _Pairs0, Pairs),
+          Err,
+          ( print_message(error, Err),
+            writeln(user_error, 'stage:read_docs_exception'),
+            fail
+          )),
     close(DocsIn),
     writeln(user_error, 'stage:docs'),
     keysort(Pairs, Sorted),
@@ -50,6 +55,10 @@ main :-
     halt(1).
 
 read_docs(In, DocId, Pairs0, Pairs) :-
+    (   DocId mod 200 =:= 0
+    ->  format(user_error, 'stage:doc ~d~n', [DocId])
+    ;   true
+    ),
     read_line_to_string(In, Line),
     (   Line == end_of_file
     ->  Pairs0 = Pairs
