@@ -3,7 +3,7 @@
 > Practice-repo asset only. **Never** copy any file here into the 2027 car repository
 > (`cqzyl/speed-demon-2-car`) before the 2027-01-29 15:00 UTC kickoff: the car repo
 > may hold setup files only, or the car gets no runs.
-> Baseline: 2026-12-27 20:05 (GMT+8).
+> Baseline: 2026-12-27 22:30 (GMT+8). **All 20 CI gates PASS** (run `52122570743`, commit `5a50e58`).
 
 ## Why
 
@@ -56,6 +56,9 @@ to the official naive reference on seed-1 tiny and seed-1 sample:
 | `52057594720` | `46a9f5c` | 10/10 PASS | `perl/tcl-track-b` + 4 Track A gates + 4 smoke |
 | `52067287893` | — | 11/11 PASS | `prolog-track-b` + 10 prior jobs |
 | **`52085888002`** | **`f4b184c`** | **12/12 PASS** | **`algol68-track-b` + `prolog/perl/tcl-track-b` + 4 Track A gates + 4 smoke** |
+| `52102440727` | `67b490c` | 19/20 | 19 gates byte-exact; `prolog-track-c` pending (slow per-byte CSV scanner) |
+| **`52122570743`** | **`5a50e58`** | **20/20 PASS** | **All 4 smoke + all 4 languages × 4 tracks (A/B/C/D), seed-1 tiny + sample byte-exact** |
+| SWI-Prolog Track C runtime | `5a50e58` | 0.13 s tiny / 6.33 s sample | 1,000 / 332,000 records, 54,566 / 19,846,456 bytes (`library(pcre)` + `re_foldl`, CAP_STRING) |
 
 - `algol68-track-a` job wall time ≈96 s on ubuntu-24.04 (includes 32 s data
   generation + reference run + tiny/sample a68g runs); pure runtime not separately
@@ -96,22 +99,40 @@ to the official naive reference on seed-1 tiny and seed-1 sample:
 - **SWI-Prolog Track B**: deterministic accumulator tokenizer (avoids empty
   buffer becoming a token when a separator ends the line) and proper difference
   list closure (`read_docs(DocsIn, 0, Pairs, [])`) before `keysort/2`.
-- **SWI-Prolog Track C (2026-12-27)**: `library(assoc)` has no `assoc_size/2` on
-  ubuntu-24.04's swipl — derive count from `assoc_to_list/2` + `length/2`.
-  Output must be opened with `[encoding(octet)]`: octet input represents bytes as
-  code points 0..255, and UTF-8 encoding on output would double-encode them.
-  Hostile CSV has a **BOM at the file start AND mid-stream BOMs** (seed-1 tiny
-  has one at byte 1440 before record 30; sample has 84) → strip BOM at every
-  record start, skip only the first header line. Bare LF inside quoted fields
-  must stay in Mode 1 (newline record terminator applies only to modes 0/2/3),
-  and CRLF lookahead must use `I1 =< Len` for a CRLF ending at buffer end.
-  Bind the current byte `C` **before** an if-then-else so it stays bound in the
-  else branch; otherwise `step/9` receives an unbound variable (the compiler's
-  "Singleton variable in branch: C" warning is the tell). Distinct names use a
-  2^20-bucket `term_hash/2` + `nb_setarg/3` chain array; note-byte sums use an
-  O(log N) `assoc`; both replace `assertz/retract` per record, which is
-  quadratic within a country. `parse_cents/2` needs a cut after `append/3` to
-  avoid retaining one choicepoint per record.
+- **SWI-Prolog Track C (2026-12-27, final PCRE2 design)**: `library(assoc)` has
+  no `assoc_size/2` on ubuntu-24.04's swipl — derive count from
+  `assoc_to_list/2` + `length/2`. Output must be opened with `[encoding(octet)]`:
+  octet input represents bytes as code points 0..255, and UTF-8 encoding on
+  output would double-encode them. Hostile CSV has a **BOM at the file start AND
+  mid-stream BOMs** (seed-1 tiny has 6 before records 30/585/813/878/1033/1168;
+  sample has 84) → strip BOM at every record start, skip only the first header
+  line. The final parser compiles a 5-field CSV record regex with
+  `library(pcre)` and drives it with **`re_foldl/6`** (single C-level match loop
+  over the 19.8 MB subject, 6.33 s for 332,000 records). Key pitfalls:
+  (1) `re_compile` must use **`capture_type(string)`**, not `range`: `pcre4pl.c`'s
+  `CAP_RANGE` calls `bytep_to_charp` for all 11 capture groups in descending
+  order, resetting its byte→char cache and rescanning from the buffer start on
+  every group — quadratic (>10 min on sample); `CAP_STRING` uses
+  `PL_put_chars(REP_UTF8|PL_STRING)` on the byte slice directly.
+  (2) `start(From)` and `capture_type(range)` are 0-based while `string_code/3`
+  and `skip_header/4` here are 1-based; `format('~w', [String])` quotes strings,
+  so build the pattern with `atomics_to_string/3`.
+  (3) Unmatched `CAP_STRING` groups are `""`; a matched **non-empty** quoted
+  group (`Q \== ""`) is unescaped with a deterministic code-list pass
+  `[34,34|T] -> [34|R]` (earlier `sub_string/5` + `split_string/4` silently
+  failed to unescape `""`, overcounting name/note bytes by exactly the number
+  of decoded quotes). An empty quoted field and an empty unquoted field both
+  yield `""`.
+  (4) **`nb_setarg/3` copies the inserted value**: storing a fresh `agg(...)`
+  compound in `CtryTbl` and then mutating the local `Acc0` loses the first
+  record of every country — fetch the stored compound back via `arg/3` before
+  `nb_setarg` updates.
+  (5) `sub_string(S, 3, _, _, Out)` leaves a choicepoint; `number_string/2`
+  backtracks into it and accepts the 1-character prefix (first digit) of
+  BOM-prefixed IDs → use exact `sub_string(S, 3, RestLen, 0, Out)`.
+  (6) `parse_cents/2` needs a cut after `append/3` to avoid retaining one
+  choicepoint per record. Distinct names use a 2^20-bucket `term_hash/2` +
+  `nb_setarg/3` chain array; per-country accumulators use a 2^16-bucket array.
 - **SWI-Prolog Track D**: `nb_setarg/3` mutable compounds (`functor/3` arrays)
   hold forward-star adjacency, generation-stamped distances and the binary heap.
   The base clause `loop(HN0, ..., Ans, Ans) :- HN0 =< 0, !.` **unifies** the
@@ -143,21 +164,16 @@ to the official naive reference on seed-1 tiny and seed-1 sample:
   `check.py` re-run deferred to 01-27 with the official images).
 - Five start lights, 01-27 final rules, race results and prize payout remain
   unverified.
-- All gates use stock distro packages on ubuntu-24.04 with seed-1 tiny and
-  sample only (Track B 25,000 docs / 5,000 queries; Track C 19.8 MB / 371k
+- All 20 gates use stock distro packages on ubuntu-24.04 with seed-1 tiny and
+  sample only (Track B 25,000 docs / 5,000 queries; Track C 19.8 MB / 332k
   records; Track D 174,051 nodes / 500,000 edges / 200 queries); full-scale
   memory bounds and runtime speed on the 2027 pinned images are unmeasured.
-  **19/20 gates passed tiny+sample byte-exact** (run `52102440727` / commit
-  `67b490c`); `prolog-track-c` passes tiny byte-exact but its 19.8 MB sample
-  run is slow (>9 min) and its final sample sha check was still pending at
-  baseline time — treat that single gate as **not yet confirmed**, and defer
-  SWI-Prolog Track C performance tuning until after the 01-27 image
-  reconciliation.
+  **20/20 gates pass tiny+sample byte-exact** (run `52122570743` / commit
+  `5a50e58`); SWI-Prolog Track C sample completes in 6.33 s.
 
 ## Next
 
 1. 2027-01-27: reconcile runtimes/rules with the published harness, re-baseline on
-   the official images, then tune performance/memory (especially SWI-Prolog
-   Track C) against full-scale inputs.
+   the official images, then tune performance/memory against full-scale inputs.
 2. Keep all practice code out of the 2027 car repo until the 01-29 15:00 UTC
    kickoff (zero-race-code history red line).
