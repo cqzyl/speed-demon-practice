@@ -11,6 +11,7 @@ on:
   push:
     paths:
       - 'lang/**'
+      - 'tools/**'
       - '.github/workflows/toolchain.yml'
 
 jobs:
@@ -638,3 +639,21 @@ jobs:
             { head -5 .out/diag_ac.txt; grep -iE "error|exception|undefined|syntax|failed" .out/diag_ac.txt | head -4; } | cut -c1-220 | while IFS= read -r line; do echo "::error::$line"; done
             exit "$rc"
           fi
+
+  compliance-audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Static foreign-library / FFI audit (advisory until 01-27 official allowlist)
+        shell: bash
+        run: |
+          python3 tools/check_foreign_libs.py --json > .out/foreign_lib_audit.json || true
+          python3 tools/check_foreign_libs.py
+          python3 - <<'PY'
+          import json
+          d = json.load(open('.out/foreign_lib_audit.json'))
+          for f in d['findings']:
+              print(f"::warning::[{f['severity']}] {f['file']}:{f['line']} {f['kind']} -> {f['token']}")
+          print(f"COMPLIANCE_AUDIT blockers={d['blocker_count']} review={d['review_count']}")
+          PY

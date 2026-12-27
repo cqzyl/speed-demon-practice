@@ -179,6 +179,14 @@ to the official naive reference on seed-1 tiny and seed-1 sample:
   The other 19 gates use no foreign library. 01-27 reconciliation must re-check
   the official Prolog image and, if pcre is unavailable/banned, replace Track C
   with a pure-Prolog parser or switch the language for that track.
+- **Static compliance guard (added 2026-12-27 22:33)**: `tools/check_foreign_libs.py`
+  scans all `lang/**` entries for banned library/FFI references (strips comments,
+  preserves line numbers; `--strict` exits 2 on any BLOCKER) and runs as the
+  advisory `compliance-audit` CI job (`::warning::`, does not turn the 20/20
+  byte-exact gates red). First local run: `files=19 clean=18 blockers=1 review=1`
+  — sole blocker `lang/prolog/c_join.pl:14 library(pcre)`, exactly matching the
+  rule-drift finding. Re-run on 01-27 against the official pinned images and
+  final allowlist; this guard is a pre-flight aid, not an authoritative ruling.
 
 ## Next
 
