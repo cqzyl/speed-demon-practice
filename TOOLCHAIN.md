@@ -3,7 +3,7 @@
 > Practice-repo asset only. **Never** copy any file here into the 2027 car repository
 > (`cqzyl/speed-demon-2-car`) before the 2027-01-29 15:00 UTC kickoff: the car repo
 > may hold setup files only, or the car gets no runs.
-> Baseline: 2026-12-27 17:12 (GMT+8).
+> Baseline: 2026-12-27 20:05 (GMT+8).
 
 ## Why
 
@@ -25,8 +25,10 @@ during the race" risk ahead of that date.
 | `lang/prolog/b_index.pl` | Track B in ISO SWI-Prolog (inverted postings + `ordsets` boolean merge + exact phrase scan) |
 | `lang/algol68/a_ingest.a68` | Track A in Algol 68 Genie (integer-index rank tables + in-place heapsort, `LONG INT` latencies) |
 | `lang/algol68/b_index.a68` | Track B in Algol 68 Genie (31-bit rolling hash + INT code pool, single fixed CHAR corpus with offsets, two-pass postings, explicit `sweep heap`) |
+| `lang/{perl,tcl,prolog,algol68}/c_*` | Track C (Join) ports: byte-level hostile CSV parsing (BOM, CRLF/LF, `""`, bare LF in quoted fields), hash join on `regions.csv`, exact integer cents, UTF-8 byte lengths |
+| `lang/{perl,tcl,prolog,algol68}/d_*` | Track D (Traverse) ports: forward-star adjacency + per-query Dijkstra with binary heap and generation-stamped distances (`LONG INT` in Algol 68) |
 | `lang/{tcl/smoke.tcl,prolog/smoke.pl,algol68/smoke.a68}` | Runtime smoke programs for the four-language matrix |
-| `.github/workflows/toolchain.yml` | CI: 4 runtime smoke jobs + 4 byte-exact Track A gates vs `reference/a_ingest.py` + 4 byte-exact Track B gates vs `track-b/b_index.py` |
+| `.github/workflows/toolchain.yml` | CI: 4 runtime smoke jobs + 4 byte-exact gates per track (A/B/C/D) = **20 jobs** |
 
 ## Verified (real receipts, 2026-12-27)
 
@@ -39,6 +41,10 @@ to the official naive reference on seed-1 tiny and seed-1 sample:
   board-equivalent run, run `51954425899`)
 - Track B tiny sha256 `dcdad7cedfc07eb66ecced1861cc91d9017e004c56cbe4f38e9413b62b17ff70`
 - Track B sample sha256 `eeeec1e9319da98a6f3c664c78f93e7078fd603c25c2bb3027174e81e3638a8f`
+- Track C tiny sha256 `e4e43bc39920e9d446c3fcd700fdd35b3959e9495c6aaa738491df38a1aed733`
+- Track C sample sha256 `9035fed36823232dd41ae2d1b9d6d21aa7c73f49d8e95647e953a89d5ebe9a66`
+- Track D tiny sha256 `ecaca77d3221fe3928109da36480cfdb39f288f2e57ecbc61d3d7706d5cb4bd5`
+- Track D sample sha256 `a4c76ed030bc7e365db33191f6cf74708fba7f25eb48d64c8c4279f2e57046a0`
 
 | CI run | Commit | Result | Gates passing |
 |---|---|---|---|
@@ -90,6 +96,34 @@ to the official naive reference on seed-1 tiny and seed-1 sample:
 - **SWI-Prolog Track B**: deterministic accumulator tokenizer (avoids empty
   buffer becoming a token when a separator ends the line) and proper difference
   list closure (`read_docs(DocsIn, 0, Pairs, [])`) before `keysort/2`.
+- **SWI-Prolog Track C (2026-12-27)**: `library(assoc)` has no `assoc_size/2` on
+  ubuntu-24.04's swipl — derive count from `assoc_to_list/2` + `length/2`.
+  Output must be opened with `[encoding(octet)]`: octet input represents bytes as
+  code points 0..255, and UTF-8 encoding on output would double-encode them.
+  Hostile CSV has a **BOM at the file start AND mid-stream BOMs** (seed-1 tiny
+  has one at byte 1440 before record 30; sample has 84) → strip BOM at every
+  record start, skip only the first header line. Bare LF inside quoted fields
+  must stay in Mode 1 (newline record terminator applies only to modes 0/2/3),
+  and CRLF lookahead must use `I1 =< Len` for a CRLF ending at buffer end.
+  Bind the current byte `C` **before** an if-then-else so it stays bound in the
+  else branch; otherwise `step/9` receives an unbound variable (the compiler's
+  "Singleton variable in branch: C" warning is the tell). Distinct names and
+  note-byte sums use O(log N) `assoc` keys (`Country-NameS`, `Country`) rather
+  than `assertz/retract` per record, which is quadratic within a country.
+- **SWI-Prolog Track D**: `nb_setarg/3` mutable compounds (`functor/3` arrays)
+  hold forward-star adjacency, generation-stamped distances and the binary heap.
+  The base clause `loop(HN0, ..., Ans, Ans) :- HN0 =< 0, !.` **unifies** the
+  incoming placeholder with the answer, so recursive calls must pass `-1` (not
+  `0`) for unreachable targets. Heap capacity `M + 1` suffices because each node
+  settles once and each edge is relaxed at most once per query.
+- **Track C/D ports (Perl / Tcl / Algol 68)**: read CSV in raw/binary mode;
+  Perl regex `\G` cursor scan, Tcl `regexp -start -indices` with empty-field
+  cursor guard, Algol 68 single CHAR name pool + rolling hash + exact char
+  comparison + logical record reconstruction across bare LF (and `lf := REPR 10`,
+  not `"\n"` which is 2 bytes on win32). Track D uses `LONG INT` in Algol 68
+  (32-bit `INT` cannot hold 4,294,967,295), `nb_setarg/3` mutable arrays in
+  Prolog, and 0-based edge indices in forward-star adjacency with 1-based heap
+  / edge storage.
 - **GitHub connectivity**: git and curl see different rotating GitHub Azure IPs;
   `env -u HTTP_PROXY -u HTTPS_PROXY -u http_proxy -u https_proxy` + retry usually
   finds a reachable IP; job logs API requires admin (403), so workflow failures
@@ -105,15 +139,20 @@ to the official naive reference on seed-1 tiny and seed-1 sample:
 - No memory or timing baseline on the 2027 official images; no `check.py` container
   run for these languages yet (2026 allowlist has no image for them; Dockerfile +
   `check.py` re-run deferred to 01-27 with the official images).
-- Tracks C/D in **all four languages** are not started; five start lights,
-  01-27 final rules, race results and prize payout remain unverified.
-- 12/12 CI gates use stock distro packages on ubuntu-24.04 with seed-1 tiny and
-  sample only (25,000 docs / 5,000 queries on Track B); full-scale (250,000 docs)
+- Five start lights, 01-27 final rules, race results and prize payout remain
+  unverified.
+- All 20 CI gates use stock distro packages on ubuntu-24.04 with seed-1 tiny and
+  sample only (Track B 25,000 docs / 5,000 queries; Track C 19.8 MB / 371k
+  records; Track D 174,051 nodes / 500,000 edges / 200 queries); full-scale
   memory bounds and runtime speed on the 2027 pinned images are unmeasured.
+  SWI-Prolog Track C on the 19.8 MB sample is correctness-first and slow
+  (>10 min) — performance tuning is deferred until after the 01-27 image
+  reconciliation.
 
 ## Next
 
 1. 2027-01-27: reconcile runtimes/rules with the published harness, re-baseline on
-   the official images, then port Tracks C/D and tune performance/memory.
+   the official images, then tune performance/memory (especially SWI-Prolog
+   Track C) against full-scale inputs.
 2. Keep all practice code out of the 2027 car repo until the 01-29 15:00 UTC
    kickoff (zero-race-code history red line).

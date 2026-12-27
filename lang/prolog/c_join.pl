@@ -130,6 +130,7 @@ parse_cents(S, Cents) :-
     ( Codes = [45|Rest] -> Neg = true ; Rest = Codes, Neg = false ),
     append(WholeCodes, [46|FracCodes], Rest),
     FracCodes = [F1, F2],
+    !,
     F1 >= 48, F1 =< 57, F2 >= 48, F2 =< 57,
     number_codes(Whole, WholeCodes),
     Mag is Whole * 100 + (F1 - 48) * 10 + (F2 - 48),
