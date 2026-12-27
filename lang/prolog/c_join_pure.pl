@@ -11,6 +11,10 @@
 
 :- use_module(library(assoc)).
 
+% Keep stack headroom for GC; the scanner itself is O(1) stack once all
+% choicepoints are cut so LCO applies to parse_records/8.
+:- set_prolog_flag(stack_limit, 2_147_483_648).
+
 main :-
     ( catch(main_body, E, (print_message(error, E), halt(1)))
     -> true
@@ -96,6 +100,7 @@ parse_records([13|T], IsHeader, Regions, CtryTbl, SeenTbl, SeenSize, N0, N) :- !
     parse_records(T, IsHeader, Regions, CtryTbl, SeenTbl, SeenSize, N0, N).
 parse_records([], _, _, _, _, _, N, N) :- !.
 parse_records(Codes0, IsHeader, Regions, CtryTbl, SeenTbl, SeenSize, N0, N) :-
+    !,
     strip_record_bom(Codes0, Codes),
     ( IsHeader == true ->
         skip_line(Codes, Rest),
@@ -134,10 +139,11 @@ skip_line([], []) :- !.
 skip_line([10|T], T) :- !.
 skip_line([13,10|T], T) :- !.
 skip_line([13|T], T) :- !.
-skip_line([_|T], Rest) :- skip_line(T, Rest).
+skip_line([_|T], Rest) :- !, skip_line(T, Rest).
 
 % Five CSV fields separated by commas, terminated by CR/LF/CRLF or EOF.
 parse_fields(Codes, F1, F2, F3, F4, F5, Rest) :-
+    !,
     read_field(Codes, F1, C1),
     expect_comma(C1, C2),
     read_field(C2, F2, C3),
@@ -162,6 +168,7 @@ skip_term(T, T).
 read_field([34|T], Field, Rest) :- !,
     read_q_body(T, [], Field, Rest).
 read_field(Codes, Field, Rest) :-
+    !,
     read_unq(Codes, [], Rev, Rest),
     reverse(Rev, Field).
 
@@ -170,7 +177,7 @@ read_q_body([34,34|T], Acc, Field, Rest) :- !,
 read_q_body([34|T], Acc, Field, Rest) :- !,
     reverse(Acc, Field),
     Rest = T.
-read_q_body([C|T], Acc, Field, Rest) :-
+read_q_body([C|T], Acc, Field, Rest) :- !,
     read_q_body(T, [C|Acc], Field, Rest).
 
 % Leave the comma in Rest so expect_comma/2 handles the separator uniformly
@@ -179,7 +186,7 @@ read_unq([44|T], Acc, Acc, [44|T]) :- !.
 read_unq([10|T], Acc, Acc, [10|T]) :- !.
 read_unq([13|T], Acc, Acc, [13|T]) :- !.
 read_unq([], Acc, Acc, []) :- !.
-read_unq([C|T], Acc, Out, Rest) :-
+read_unq([C|T], Acc, Out, Rest) :- !,
     read_unq(T, [C|Acc], Out, Rest).
 
 consume_fields(IdRaw0, NameS, NoteS, RidS, AmtS,
