@@ -7,7 +7,6 @@
 % make length() the UTF-8 byte count and string order the UTF-8 byte order.
 
 :- use_module(library(assoc)).
-:- dynamic seen_name/2.
 
 main :-
     catch(main_body, E, (print_message(error, E), halt(1))).
@@ -29,7 +28,8 @@ main_body :-
     skip_header(Buf, Len, AfterBom, Start),
     empty_assoc(Empty),
     nb_setval(pc_rec, Start),
-    ( catch(process_records(Buf, Len, Start, Regions, Empty, Aggs), E,
+    ( catch(process_records(Buf, Len, Start, Regions, Empty, Empty, Empty,
+                            Aggs, _Seen, NBytes), E,
             ( nb_getval(pc_rec, RE),
               format(user_error, 'STAGE_PC EXC rec_at=~w ~w~n', [RE, E]),
               halt(2) ))
@@ -42,7 +42,7 @@ main_body :-
     assoc_to_list(Aggs, Pairs),
     setup_call_cleanup(
         open(OutPath, write, Out, [encoding(octet)]),
-        forall(member(Key-Acc, Pairs), emit_line(Out, Key, Acc)),
+        forall(member(Key-Acc, Pairs), emit_line(Out, Key, Acc, NBytes)),
         close(Out)
     ).
 
@@ -92,8 +92,8 @@ skip_header(S, Len, I, Out) :-
         )
     ).
 
-process_records(S, Len, I0, Regions, A0, A) :-
-    ( I0 > Len -> A = A0
+process_records(S, Len, I0, Regions, A0, Seen0, NB0, A, Seen, NB) :-
+    ( I0 > Len -> A = A0, Seen = Seen0, NB = NB0
     ; nb_setval(pc_rec, I0),
       skip_bom(S, Len, I0, I1),
       scan_record(S, Len, I1, 0, [], [], Fields, I2),
@@ -112,23 +112,17 @@ process_records(S, Len, I0, Regions, A0, A) :-
       nb_setarg(4, Acc, Mn),
       arg(5, Acc, Mx0), ( Cnt =:= 1 -> Mx = Cents ; Mx is max(Mx0, Cents) ),
       nb_setarg(5, Acc, Mx),
-      ( seen_name(Country, NameS) -> true
-      ; assertz(seen_name(Country, NameS)),
+      ( get_assoc(Country-NameS, Seen0, _) -> Seen1 = Seen0
+      ; put_assoc(Country-NameS, Seen0, true, Seen1),
         arg(6, Acc, Nd0), Nd is Nd0 + 1, nb_setarg(6, Acc, Nd)
       ),
       string_length(NameS, NL),
       string_length(NoteS, NTL),
-      arg(7, Acc, NB0), NB is NB0 + NL, nb_setarg(7, Acc, NB),
-      note_bytes_add(Country, NTL),
-      process_records(S, Len, I2, Regions, A1, A)
+      arg(7, Acc, NBc0), NBc is NBc0 + NL, nb_setarg(7, Acc, NBc),
+      ( get_assoc(Country, NB0, NTOld) -> NTNew is NTOld + NTL ; NTNew = NTL ),
+      put_assoc(Country, NB0, NTNew, NB1),
+      process_records(S, Len, I2, Regions, A1, Seen1, NB1, A, Seen, NB)
     ).
-
-:- dynamic note_bytes/2.
-
-note_bytes_add(Country, NTL) :-
-    ( note_bytes(Country, Old) -> retract(note_bytes(Country, Old)), New is Old + NTL
-    ; New = NTL ),
-    assertz(note_bytes(Country, New)).
 
 % Parse -?[0-9]+\.[0-9]{2} into exact integer cents.
 parse_cents(S, Cents) :-
@@ -198,10 +192,10 @@ fmt_cents(C, Str) :-
     atom_concat(T0, '.', T1),
     atom_concat(T1, FS, Str).
 
-emit_line(Out, Key, Acc) :-
+emit_line(Out, Key, Acc, NBytes) :-
     arg(1, Acc, Cnt), arg(2, Acc, IdSum), arg(3, Acc, AmtSum),
     arg(4, Acc, Mn), arg(5, Acc, Mx), arg(6, Acc, Nd), arg(7, Acc, NB),
-    note_bytes(Key, NT),
+    get_assoc(Key, NBytes, NT),
     fmt_cents(AmtSum, AS), fmt_cents(Mn, MS), fmt_cents(Mx, XS),
     format(Out, '~w ~d ~d ~w ~w ~w ~d ~d ~d~n',
            [Key, Cnt, IdSum, AS, MS, XS, Nd, NB, NT]).
