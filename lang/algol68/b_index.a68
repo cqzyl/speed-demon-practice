@@ -13,14 +13,13 @@
 # Toolchain note (2026-12-27): practice-repo artefact only. The 2027 race #
 # images are published 2027-01-27; never push this to the 2027 car repo. #
 
-INT hsize = 1048583, maxterms = 500000, maxpost = 3200000, maxdocs = 30000;
-INT maxtok = 2048, maxpool = 4000000;
+INT hsize = 1048583, maxterms = 400000, maxpost = 3200000, maxdocs = 30000;
+INT maxtok = 2048, maxpool = 3200000;
 
 [1 : hsize] INT htab;
-[1 : maxterms] INT k1, nameoff, namelen, tcnt, toff, tfill, seen;
-[1 : maxpost] INT post, docterms;
+[1 : maxterms] INT k1, nameoff, namelen, tcnt, toff, tfill, tseen;
+[1 : maxpost] INT post;
 [0 : maxdocs - 1] STRING docs;
-[0 : maxdocs - 1] INT docstart, doclen;
 [0 : maxpool] INT pool;
 INT nterms := 0, ndocs := 0, ndocterms := 0, pooluse := 0;
 
@@ -209,7 +208,7 @@ PROC same span word = (STRING text, INT from, INT to, STRING word) BOOL:
 
 BEGIN
   FOR i TO hsize DO htab[i] := 0 OD;
-  FOR i TO maxterms DO seen[i] := 0 OD;
+  FOR i TO maxterms DO tfill[i] := 0 OD;
   STRING args;
   get(stand in, (args, newline));
   STRING data dir, out dir;
@@ -235,7 +234,6 @@ BEGIN
     get(fin, (line, newline));
     STRING text := strip id(line);
     docs[ndocs] := text;
-    docstart[ndocs] := ndocterms + 1;
     INT tlen = UPB text;
     INT start := 0;
     FOR i TO tlen + 1 DO
@@ -244,16 +242,14 @@ BEGIN
       IF tok AND start = 0 THEN start := i
       ELIF NOT tok AND start /= 0 THEN
         INT tid = find or add span(text, start, i - 1);
-        IF seen[tid] /= ndocs + 1 THEN
-          seen[tid] := ndocs + 1;
+        IF tfill[tid] /= ndocs + 1 THEN
+          tfill[tid] := ndocs + 1;
           tcnt[tid] +:= 1;
-          ndocterms +:= 1;
-          docterms[ndocterms] := tid
+          ndocterms +:= 1
         FI;
         start := 0
       FI
     OD;
-    doclen[ndocs] := ndocterms - docstart[ndocs] + 1;
     ndocs +:= 1;
     IF ndocs MOD 5000 = 0 THEN
       print(("::warning::STAGE docs=", whole(ndocs,0), " terms=", whole(nterms,0),
@@ -269,16 +265,41 @@ BEGIN
       tfill[i] := 1;
       acc +:= tcnt[i]
     OD;
-    FOR d FROM 0 TO ndocs - 1 DO
-      FOR j FROM docstart[d] TO docstart[d] + doclen[d] - 1 DO
-        INT tid = docterms[j];
-        post[toff[tid] + tfill[tid] - 1] := d;
-        tfill[tid] +:= 1
-      OD
+    FOR i TO nterms DO tseen[i] := 0 OD;
+
+    FILE fin2;
+    IF open(fin2, docs path, stand in channel) /= 0 THEN
+      print(("cannot open ", docs path, newline)); stop
+    FI;
+    INT d := 0;
+    on logical file end(fin2, (REF FILE f) BOOL: GOTO eof docs2);
+    DO
+      STRING line;
+      get(fin2, (line, newline));
+      STRING text := strip id(line);
+      INT tlen = UPB text;
+      INT start := 0;
+      FOR i TO tlen + 1 DO
+        BOOL tok := FALSE;
+        IF i <= tlen THEN tok := is token code(lower code(ABS text[i])) FI;
+        IF tok AND start = 0 THEN start := i
+        ELIF NOT tok AND start /= 0 THEN
+          INT tid = find span(text, start, i - 1);
+          IF tseen[tid] /= d + 1 THEN
+            tseen[tid] := d + 1;
+            post[toff[tid] + tfill[tid] - 1] := d;
+            tfill[tid] +:= 1
+          FI;
+          start := 0
+        FI
+      OD;
+      d +:= 1
     OD;
+  eof docs2:
+    close(fin2);
     print(("::warning::STAGE index_ready terms=", whole(nterms,0),
            " pairs=", whole(ndocterms,0), newline));
-
+    BEGIN
     FILE qin, fout;
     IF open(qin, queries path, stand in channel) /= 0 THEN
       print(("cannot open ", queries path, newline)); stop
@@ -362,5 +383,6 @@ BEGIN
   eof queries:
     close(qin);
     close(fout)
+    END
   END
 END
