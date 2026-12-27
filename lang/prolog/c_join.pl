@@ -126,8 +126,9 @@ process_records(Buf, Len, Re, Regions, CtryTbl, SeenTbl, SeenSize, I0) :-
     ( I0 > Len -> true
     ; nb_setval(pc_rec, I0),
       skip_bom(Buf, Len, I0, I1),
-      re_matchsub(Re, Buf, Sub, [start(I1)]),
-      get_dict(0, Sub, I1-MatchLen),
+      From0 is I1 - 1,
+      re_matchsub(Re, Buf, Sub, [start(From0)]),
+      get_dict(0, Sub, From0-MatchLen),
       MatchLen > 0,
       NextI is I1 + MatchLen,
       dict_range(1, Sub, Q1S-Q1L), dict_range(2, Sub, U1S-U1L),
