@@ -289,7 +289,6 @@ jobs:
           rc=$?
           cat .out/diag_pb.txt
           if [ "$rc" -ne 0 ]; then
-            head -25 .out/diag_pb.txt | cut -c1-280 | while IFS= read -r line; do echo "::error::$line"; done
-            grep -iE "error|exception|warning|failed|syntax|undefined|permission|existence" .out/diag_pb.txt | head -25 | cut -c1-280 | while IFS= read -r line; do echo "::error::$line"; done
+            { head -5 .out/diag_pb.txt; grep -iE "error|exception|undefined|syntax|failed" .out/diag_pb.txt | head -4; } | cut -c1-220 | while IFS= read -r line; do echo "::error::$line"; done
             exit "$rc"
           fi

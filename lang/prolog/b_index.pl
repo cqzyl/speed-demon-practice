@@ -26,14 +26,17 @@
 :- dynamic doc_text/2.
 
 main :-
+    writeln(user_error, 'stage:start'),
     current_prolog_flag(argv, [DataDir, OutDir]),
     !,
+    writeln(user_error, 'stage:argv'),
     atomic_list_concat([DataDir, '/docs.txt'], DocsPath),
     atomic_list_concat([DataDir, '/queries.txt'], QueriesPath),
     atomic_list_concat([OutDir, '/results.txt'], OutPath),
     open(DocsPath, read, DocsIn, [encoding(utf8)]),
     read_docs(DocsIn, 0, _Pairs0, Pairs),
     close(DocsIn),
+    writeln(user_error, 'stage:docs'),
     keysort(Pairs, Sorted),
     group_pairs_by_key(Sorted, Groups),
     forall(member(Term-Ids, Groups), assertz(postings(Term, Ids))),
