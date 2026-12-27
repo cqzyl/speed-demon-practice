@@ -34,7 +34,11 @@ main_body :-
     string_length(Buf, Len),
     format(user_error, 'STAGE_PC buf=~w~n', [Len]),
     record_pattern(Pat),
-    re_compile(Pat, Re, [capture_type(range), utf(true), optimise(true)]),
+    % Default capture_type(string) is essential: capture_type(range) makes
+    % pcre4pl convert UTF-8 byte offsets to character offsets for all 11
+    % capture groups per record, rescanning from the buffer start (quadratic
+    % on the 19.8 MB sample).
+    re_compile(Pat, Re, [capture_type(string), utf(true), optimise(true)]),
     skip_bom(Buf, Len, 1, AfterBom),
     skip_header(Buf, Len, AfterBom, Start),
     From0 is Start - 1,
@@ -123,18 +127,18 @@ skip_header(S, Len, I, Out) :-
         )
     ).
 
-consume(Buf, Regions, CtryTbl, SeenTbl, SeenSize, Sub, N0, N) :-
-    dict_range(1, Sub, Q1S-Q1L), dict_range(2, Sub, U1S-U1L),
-    dict_range(3, Sub, Q2S-Q2L), dict_range(4, Sub, U2S-U2L),
-    dict_range(5, Sub, Q3S-Q3L), dict_range(6, Sub, U3S-U3L),
-    dict_range(7, Sub, Q4S-Q4L), dict_range(8, Sub, U4S-U4L),
-    dict_range(9, Sub, Q5S-Q5L), dict_range(10, Sub, U5S-U5L),
-    field_value(Buf, Q1S-Q1L, U1S-U1L, IdRaw),
+consume(_Buf, Regions, CtryTbl, SeenTbl, SeenSize, Sub, N0, N) :-
+    dict_str(1, Sub, Q1), dict_str(2, Sub, U1),
+    dict_str(3, Sub, Q2), dict_str(4, Sub, U2),
+    dict_str(5, Sub, Q3), dict_str(6, Sub, U3),
+    dict_str(7, Sub, Q4), dict_str(8, Sub, U4),
+    dict_str(9, Sub, Q5), dict_str(10, Sub, U5),
+    field_str(Q1, U1, IdRaw),
     strip_bom_field(IdRaw, IdS),
-    field_value(Buf, Q2S-Q2L, U2S-U2L, NameS),
-    field_value(Buf, Q3S-Q3L, U3S-U3L, NoteS),
-    field_value(Buf, Q4S-Q4L, U4S-U4L, RidS),
-    field_value(Buf, Q5S-Q5L, U5S-U5L, AmtS),
+    field_str(Q2, U2, NameS),
+    field_str(Q3, U3, NoteS),
+    field_str(Q4, U4, RidS),
+    field_str(Q5, U5, AmtS),
     number_string(Id, IdS),
     number_string(Rid, RidS),
     parse_cents(AmtS, Cents),
@@ -171,23 +175,21 @@ consume(Buf, Regions, CtryTbl, SeenTbl, SeenSize, Sub, N0, N) :-
     ;  true
     ).
 
-dict_range(Key, Dict, Range) :-
-    ( get_dict(Key, Dict, Range) -> true ; Range = 0-0 ).
+dict_str(Key, Dict, Str) :-
+    ( get_dict(Key, Dict, Str) -> true ; Str = "" ).
 
 lookup_acc([Key-Acc|_], Key, Acc) :- !.
 lookup_acc([_|T], Key, Acc) :- lookup_acc(T, Key, Acc).
 
-% A matched quoted group has Length > 0; unmatched groups have Length 0.
-% An empty quoted field "" and an empty unquoted field both produce "".
-field_value(Buf, QS-QL, US-UL, Field) :-
-    ( QL > 0 ->
-        sub_string(Buf, QS, QL, _, Raw),
-        ( sub_string(Raw, _, _, _, "\"") ->
-            split_string(Raw, "\"", "", Parts),
-            atomics_to_string(Parts, "\"", Field)
-        ;   Field = Raw
-        )
-    ;   sub_string(Buf, US, UL, _, Field)
+% A matched non-empty quoted group holds the inner text (with "" escapes);
+% unmatched groups hold "". An empty quoted field "" and an empty unquoted
+% field both produce "".
+field_str(Q, U, Field) :-
+    ( Q == "" -> Field = U
+    ; sub_string(Q, _, _, _, "\"")
+      -> split_string(Q, "\"", "", Parts),
+         atomics_to_string(Parts, "\"", Field)
+    ;  Field = Q
     ).
 
 strip_bom_field(S, Out) :-
