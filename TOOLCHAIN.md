@@ -58,7 +58,9 @@ to the official naive reference on seed-1 tiny and seed-1 sample:
 | **`52085888002`** | **`f4b184c`** | **12/12 PASS** | **`algol68-track-b` + `prolog/perl/tcl-track-b` + 4 Track A gates + 4 smoke** |
 | `52102440727` | `67b490c` | 19/20 | 19 gates byte-exact; `prolog-track-c` pending (slow per-byte CSV scanner) |
 | **`52122570743`** | **`5a50e58`** | **20/20 PASS** | **All 4 smoke + all 4 languages × 4 tracks (A/B/C/D), seed-1 tiny + sample byte-exact** |
-| SWI-Prolog Track C runtime | `5a50e58` | 0.13 s tiny / 6.33 s sample | 1,000 / 332,000 records, 54,566 / 19,846,456 bytes (`library(pcre)` + `re_foldl`, CAP_STRING) |
+| **`52127870457`** | **`0cb5117`** | **22/22 PASS** | **20 gates + `compliance-audit` + `prolog-pure-track-c` (foreign-library-free pure Prolog Track C, tiny+sample byte-exact)** |
+| SWI-Prolog Track C runtime (pure, current) | `0cb5117` | 0.15 s tiny / 7.41 s sample | 1,000 / 332,000 records, 54,566 / 19,846,456 bytes (only `library(assoc)`, O(1)-stack deterministic byte scanner) |
+| SWI-Prolog Track C runtime (PCRE, historical) | `5a50e58` | 0.13 s tiny / 6.33 s sample | `library(pcre)` + `re_foldl`, CAP_STRING — retired due to official foreign-library ban |
 
 - `algol68-track-a` job wall time ≈96 s on ubuntu-24.04 (includes 32 s data
   generation + reference run + tiny/sample a68g runs); pure runtime not separately
@@ -169,16 +171,20 @@ to the official naive reference on seed-1 tiny and seed-1 sample:
   records; Track D 174,051 nodes / 500,000 edges / 200 queries); full-scale
   memory bounds and runtime speed on the 2027 pinned images are unmeasured.
   **20/20 gates pass tiny+sample byte-exact** (run `52122570743` / commit
-  `5a50e58`); SWI-Prolog Track C sample completes in 6.33 s.
-- **Compliance risk (found 2026-12-27 21:12 rule-drift check)**: official 2027
-  rules state `Prolog: SWI-Prolog. Banned: other Prologs, foreign libraries`.
-  `lang/prolog/c_join.pl` uses `library(pcre)` (`pcre4pl.so`, a C foreign
-  library), so the 20/20 CI receipt is valid on `swi-prolog-nox` on
-  ubuntu-24.04 but **not a guarantee of 2027 race eligibility**: the official
-  pinned image may omit `pcre4pl` and/or treat it as a banned foreign library.
-  The other 19 gates use no foreign library. 01-27 reconciliation must re-check
-  the official Prolog image and, if pcre is unavailable/banned, replace Track C
-  with a pure-Prolog parser or switch the language for that track.
+  `5a50e58`); **all 20 gates now also pass foreign-library-free** after the
+  pure-Prolog Track C replacement (run `52127870457` / commit `0cb5117`,
+  22/22 with the parallel pure gate; SWI-Prolog Track C sample 7.41 s).
+- **Compliance risk RESOLVED (found 2026-12-27 21:12, closed 23:13)**: official
+  2027 rules state `Prolog: SWI-Prolog. Banned: other Prologs, foreign libraries`.
+  The former `library(pcre)` (`pcre4pl.so`) implementation was retired;
+  `lang/prolog/c_join.pl` is now a pure-Prolog, single-pass, deterministic
+  byte scanner loading only `library(assoc)`. Key traps fixed: unquoted fields
+  must leave the comma in `Rest` for uniform `expect_comma/2` handling (double
+  consumption shifted fields from record 29), and every predicate on the scan
+  path must cut choicepoints so `parse_records/8` gets O(1)-stack LCO
+  (otherwise the 1.0 Gb stack limit is hit at ~174k records; `stack_limit` also
+  raised to 2 Gb as headroom). 01-27 reconciliation still needs to re-baseline
+  on the official pinned images, but no known foreign-library violation remains.
 - **Static compliance guard (added 2026-12-27 22:33)**: `tools/check_foreign_libs.py`
   scans all `lang/**` entries for banned library/FFI references (strips comments,
   preserves line numbers; `--strict` exits 2 on any BLOCKER) and runs as the
@@ -189,9 +195,11 @@ to the official naive reference on seed-1 tiny and seed-1 sample:
   final allowlist; this guard is a pre-flight aid, not an authoritative ruling.
   First CI dispatch (`52124669328`, commit `ee02d88`) failed the advisory job
   because `.out/` is not in a fresh checkout; fixed by `mkdir -p .out` in commit
-  `07f87c7`. Final CI run **`52125401961` 21/21 jobs success** (20 byte-exact /
+  `07f87c7`. CI run **`52125401961` 21/21 jobs success** (20 byte-exact /
   smoke gates + advisory `compliance-audit`), with the advisory job emitting one
-  `::warning::` for `lang/prolog/c_join.pl:14 library(pcre)`.
+  `::warning::` for `lang/prolog/c_join.pl:14 library(pcre)` at that commit.
+  After the pure-Prolog replacement, local audit reads
+  `files=19 clean=19 blockers=0 review=0` and `--strict` exits 0.
 
 ## Next
 

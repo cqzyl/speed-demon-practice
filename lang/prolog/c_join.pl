@@ -1,26 +1,30 @@
-% Speed Demon II practice — Track C (Join) in ISO SWI-Prolog.
+% Speed Demon II practice — Track C (Join) in pure ISO SWI-Prolog.
 %
 %   swipl -q -f lang/prolog/c_join.pl -g main -t halt -- <data_dir> <out_dir>
 %
-% Reads <data_dir>/regions.csv and records.csv in octet mode and writes
-% aggregates.txt byte-for-byte equivalent to track-c/c_join.py. Octet strings
-% make string_length/2 the UTF-8 byte count and string order the UTF-8 byte
-% order. CSV records are matched in C by re_foldl/6 over a compiled PCRE2
-% pattern (library(pcre), shipped in Ubuntu's swi-prolog-nox), avoiding both a
-% 20M-step Prolog per-byte scanner and per-record subject conversion of the
-% 19.8 MB buffer.
+% Foreign-library-free primary implementation: 2027 rules state
+% "Prolog: SWI-Prolog. Banned: other Prologs, foreign libraries". Only
+% library(assoc) (pure Prolog) is loaded. The 19.8 MB CSV
+% buffer is read once in octet mode and scanned by a single deterministic,
+% tail-recursive per-byte state machine; each field is accumulated as a short
+% reversed code list (O(1) per byte, no string copying on the hot path).
 
 :- use_module(library(assoc)).
-:- use_module(library(pcre)).
+
+% Keep stack headroom for GC; the scanner itself is O(1) stack once all
+% choicepoints are cut so LCO applies to parse_records/8.
+:- set_prolog_flag(stack_limit, 2_147_483_648).
 
 main :-
-    catch(main_body, E, (print_message(error, E), halt(1))).
-
-get_time_stamp(T) :- get_time(T).
+    ( catch(main_body, E, (print_message(error, E), halt(1)))
+    -> true
+    ;  format(user_error, 'STAGE_PURE GOAL_FAILED~n', []),
+       halt(1)
+    ).
 
 main_body :-
-    get_time_stamp(T0),
-    nb_setval(pc_t0, T0),
+    get_time(T0),
+    nb_setval(pure_t0, T0),
     current_prolog_flag(argv, [DataDir, OutDir]),
     !,
     atom_concat(DataDir, '/regions.csv', RegionsPath),
@@ -29,53 +33,30 @@ main_body :-
     load_regions(RegionsPath, Regions),
     assoc_to_list(Regions, RegionPairs),
     length(RegionPairs, NR),
-    format(user_error, 'STAGE_PC regions=~w~n', [NR]),
+    format(user_error, 'STAGE_PURE regions=~w~n', [NR]),
     read_file_to_string(RecordsPath, Buf, [encoding(octet)]),
-    string_length(Buf, Len),
-    format(user_error, 'STAGE_PC buf=~w~n', [Len]),
-    record_pattern(Pat),
-    % Default capture_type(string) is essential: capture_type(range) makes
-    % pcre4pl convert UTF-8 byte offsets to character offsets for all 11
-    % capture groups per record, rescanning from the buffer start (quadratic
-    % on the 19.8 MB sample).
-    re_compile(Pat, Re, [capture_type(string), utf(true), optimise(true)]),
-    skip_bom(Buf, Len, 1, AfterBom),
-    skip_header(Buf, Len, AfterBom, Start),
-    From0 is Start - 1,
+    string_codes(Buf, Codes),
+    length(Codes, Len),
+    format(user_error, 'STAGE_PURE buf=~w~n', [Len]),
     TblSize = 65536,
     functor(CtryTbl, ctry, TblSize),
     init_nil(TblSize, CtryTbl),
     SeenSize = 1048576,
     functor(SeenTbl, seen, SeenSize),
     init_nil(SeenSize, SeenTbl),
-    ( catch(re_foldl(consume(Buf, Regions, CtryTbl, SeenTbl, SeenSize),
-                     Re, Buf, 0, NRec, [start(From0)]),
-            E,
-            ( format(user_error, 'STAGE_PC EXC at_record=~w ~w~n', [NRec, E]),
-              halt(2) ))
-    ->  true
-    ;   format(user_error, 'STAGE_PC FOLD_FAIL at_record=~w~n', [NRec]),
-        halt(3)
-    ),
-    get_time_stamp(T1), D1 is T1 - T0,
-    format(user_error, 'STAGE_PC records=~w processed in ~2f s~n', [NRec, D1]),
+    strip_bom(Codes, C0),
+    parse_records(C0, true, Regions, CtryTbl, SeenTbl, SeenSize, 0, NRec),
+    get_time(T1), D1 is T1 - T0,
+    format(user_error, 'STAGE_PURE records=~w processed in ~2f s~n', [NRec, D1]),
     collect_countries(TblSize, CtryTbl, 1, [], Pairs0),
     keysort(Pairs0, Pairs),
-    nb_setval(pc_line, 0),
     setup_call_cleanup(
         open(OutPath, write, Out, [encoding(octet)]),
         forall(member(Key-Acc, Pairs), emit_line(Out, Key, Acc)),
         close(Out)
     ),
-    get_time_stamp(T2), D2 is T2 - T0,
-    format(user_error, 'STAGE_PC done in ~2f s~n', [D2]).
-
-% Five CSV fields; quoted branch captures inner content ("" escapes a quote
-% and bare LF/CR are allowed), unquoted branch stops at comma or CR/LF.
-record_pattern(Pat) :-
-    Field = "(?:\"((?:[^\"]+|\"\")*)\"|([^,\r\n]*))",
-    atomics_to_string([Field, ",", Field, ",", Field, ",", Field, ",", Field,
-                       "(?:\\r\\n|\\n|\\r|\\z)"], "", Pat).
+    get_time(T2), D2 is T2 - T0,
+    format(user_error, 'STAGE_PURE done in ~2f s~n', [D2]).
 
 load_regions(Path, Regions) :-
     read_file_to_string(Path, S, [encoding(octet)]),
@@ -103,43 +84,114 @@ init_nil(I, Tbl) :-
     ; nb_setarg(I, Tbl, []), I1 is I - 1, init_nil(I1, Tbl)
     ).
 
-skip_bom(S, Len, I0, I) :-
-    I1 is I0 + 1,
-    I2 is I0 + 2,
-    I2 =< Len,
-    string_code(I0, S, 239),
-    string_code(I1, S, 187),
-    string_code(I2, S, 191),
-    !,
-    I is I0 + 3.
-skip_bom(_, _, I, I).
+strip_bom([239,187,191|T], T) :- !.
+strip_bom(C, C).
 
-skip_header(S, Len, I, Out) :-
-    ( I > Len ->
-        Out is Len + 1
-    ;   string_code(I, S, C),
-        ( C =:= 10 ->
-            Out is I + 1
-        ;   I1 is I + 1,
-            ( C =:= 13, I1 =< Len, string_code(I1, S, 10) ->
-                Out is I1 + 1
-            ;   skip_header(S, Len, I1, Out)
-            )
-        )
+% At the start of every record strip an optional U+FEFF BOM (UTF-8 octets).
+strip_record_bom([239,187,191|T], T) :- !.
+strip_record_bom(C, C).
+
+% A trailing CR/LF terminator may leave an empty line before EOF; skip it.
+parse_records([10|T], IsHeader, Regions, CtryTbl, SeenTbl, SeenSize, N0, N) :- !,
+    parse_records(T, IsHeader, Regions, CtryTbl, SeenTbl, SeenSize, N0, N).
+parse_records([13,10|T], IsHeader, Regions, CtryTbl, SeenTbl, SeenSize, N0, N) :- !,
+    parse_records(T, IsHeader, Regions, CtryTbl, SeenTbl, SeenSize, N0, N).
+parse_records([13|T], IsHeader, Regions, CtryTbl, SeenTbl, SeenSize, N0, N) :- !,
+    parse_records(T, IsHeader, Regions, CtryTbl, SeenTbl, SeenSize, N0, N).
+parse_records([], _, _, _, _, _, N, N) :- !.
+parse_records(Codes0, IsHeader, Regions, CtryTbl, SeenTbl, SeenSize, N0, N) :-
+    !,
+    strip_record_bom(Codes0, Codes),
+    ( IsHeader == true ->
+        skip_line(Codes, Rest),
+        parse_records(Rest, false, Regions, CtryTbl, SeenTbl, SeenSize, N0, N)
+    ;   ( parse_fields(Codes, F1L, F2L, F3L, F4L, F5L, Rest)
+        ->  true
+        ;   format(user_error, 'STAGE_PURE FIELDS_FAIL rec=~w head=~q~n',
+                   [N0, Codes]),
+            halt(4)
+        ),
+        string_codes(IdRaw, F1L),
+        string_codes(NameS, F2L),
+        string_codes(NoteS, F3L),
+        string_codes(RidS, F4L),
+        string_codes(AmtS, F5L),
+        ( catch(consume_fields(IdRaw, NameS, NoteS, RidS, AmtS,
+                               Regions, CtryTbl, SeenTbl, SeenSize), E,
+                ( format(user_error, 'STAGE_PURE CONSUME_EXC rec=~w ~w ~q~n',
+                         [N0, E, [IdRaw, NameS, NoteS, RidS, AmtS]]),
+                  halt(5) ))
+        ->  true
+        ;   format(user_error, 'STAGE_PURE CONSUME_FAIL rec=~w ~q~n',
+                   [N0, [IdRaw, NameS, NoteS, RidS, AmtS]]),
+            halt(6)
+        ),
+        N1 is N0 + 1,
+        ( N1 mod 25000 =:= 0
+        -> nb_getval(pure_t0, T0), get_time(T), Elapsed is T - T0,
+           format(user_error, 'STAGE_PURE progress=~w elapsed=~2f~n', [N1, Elapsed])
+        ;  true
+        ),
+        parse_records(Rest, false, Regions, CtryTbl, SeenTbl, SeenSize, N1, N)
     ).
 
-consume(_Buf, Regions, CtryTbl, SeenTbl, SeenSize, Sub, N0, N) :-
-    dict_str(1, Sub, Q1), dict_str(2, Sub, U1),
-    dict_str(3, Sub, Q2), dict_str(4, Sub, U2),
-    dict_str(5, Sub, Q3), dict_str(6, Sub, U3),
-    dict_str(7, Sub, Q4), dict_str(8, Sub, U4),
-    dict_str(9, Sub, Q5), dict_str(10, Sub, U5),
-    field_str(Q1, U1, IdRaw),
-    strip_bom_field(IdRaw, IdS),
-    field_str(Q2, U2, NameS),
-    field_str(Q3, U3, NoteS),
-    field_str(Q4, U4, RidS),
-    field_str(Q5, U5, AmtS),
+skip_line([], []) :- !.
+skip_line([10|T], T) :- !.
+skip_line([13,10|T], T) :- !.
+skip_line([13|T], T) :- !.
+skip_line([_|T], Rest) :- !, skip_line(T, Rest).
+
+% Five CSV fields separated by commas, terminated by CR/LF/CRLF or EOF.
+parse_fields(Codes, F1, F2, F3, F4, F5, Rest) :-
+    !,
+    read_field(Codes, F1, C1),
+    expect_comma(C1, C2),
+    read_field(C2, F2, C3),
+    expect_comma(C3, C4),
+    read_field(C4, F3, C5),
+    expect_comma(C5, C6),
+    read_field(C6, F4, C7),
+    expect_comma(C7, C8),
+    read_field(C8, F5, C9),
+    skip_term(C9, Rest).
+
+expect_comma([44|T], T) :- !.
+expect_comma(T, T).
+
+skip_term([13,10|T], T) :- !.
+skip_term([10|T], T) :- !.
+skip_term([13|T], T) :- !.
+skip_term(T, T).
+
+% Quoted fields allow bare LF/CR and decode "" escapes; unquoted fields stop
+% at the next comma or record terminator.
+read_field([34|T], Field, Rest) :- !,
+    read_q_body(T, [], Field, Rest).
+read_field(Codes, Field, Rest) :-
+    !,
+    read_unq(Codes, [], Rev, Rest),
+    reverse(Rev, Field).
+
+read_q_body([34,34|T], Acc, Field, Rest) :- !,
+    read_q_body(T, [34|Acc], Field, Rest).
+read_q_body([34|T], Acc, Field, Rest) :- !,
+    reverse(Acc, Field),
+    Rest = T.
+read_q_body([C|T], Acc, Field, Rest) :- !,
+    read_q_body(T, [C|Acc], Field, Rest).
+
+% Leave the comma in Rest so expect_comma/2 handles the separator uniformly
+% for both quoted and unquoted fields.
+read_unq([44|T], Acc, Acc, [44|T]) :- !.
+read_unq([10|T], Acc, Acc, [10|T]) :- !.
+read_unq([13|T], Acc, Acc, [13|T]) :- !.
+read_unq([], Acc, Acc, []) :- !.
+read_unq([C|T], Acc, Out, Rest) :- !,
+    read_unq(T, [C|Acc], Out, Rest).
+
+consume_fields(IdRaw0, NameS, NoteS, RidS, AmtS,
+               Regions, CtryTbl, SeenTbl, SeenSize) :-
+    strip_bom_field(IdRaw0, IdS),
     number_string(Id, IdS),
     number_string(Rid, RidS),
     parse_cents(AmtS, Cents),
@@ -149,8 +201,6 @@ consume(_Buf, Regions, CtryTbl, SeenTbl, SeenSize, Sub, N0, N) :-
     arg(CIdx, CtryTbl, CChain),
     ( lookup_acc(CChain, Country, Acc) -> true
     ; new_acc(Acc0),
-      % nb_setarg/3 copies the inserted value, so mutate the stored copy,
-      % not the local Acc0 (which would silently lose the first record).
       nb_setarg(CIdx, CtryTbl, [Country-Acc0|CChain]),
       arg(CIdx, CtryTbl, StoredChain),
       lookup_acc(StoredChain, Country, Acc)
@@ -172,36 +222,10 @@ consume(_Buf, Regions, CtryTbl, SeenTbl, SeenSize, Sub, N0, N) :-
     string_length(NameS, NL),
     string_length(NoteS, NTL),
     arg(7, Acc, NB0), NB is NB0 + NL, nb_setarg(7, Acc, NB),
-    arg(8, Acc, NT0), NT is NT0 + NTL, nb_setarg(8, Acc, NT),
-    N is N0 + 1,
-    ( N mod 25000 =:= 0
-    -> nb_getval(pc_t0, T0), get_time(T), Elapsed is T - T0,
-       format(user_error, 'STAGE_PC progress=~w elapsed=~2f~n', [N, Elapsed])
-    ;  true
-    ).
-
-dict_str(Key, Dict, Str) :-
-    ( get_dict(Key, Dict, Str) -> true ; Str = "" ).
+    arg(8, Acc, NT0), NT is NT0 + NTL, nb_setarg(8, Acc, NT).
 
 lookup_acc([Key-Acc|_], Key, Acc) :- !.
 lookup_acc([_|T], Key, Acc) :- lookup_acc(T, Key, Acc).
-
-% A matched non-empty quoted group holds the inner text (with "" escapes);
-% unmatched groups hold "". An empty quoted field "" and an empty unquoted
-% field both produce "".
-field_str(Q, U, Field) :-
-    ( Q == "" -> Field = U
-    ; unescape_dq(Q, Field)
-    ).
-
-unescape_dq(Q, Field) :-
-    string_codes(Q, Codes),
-    unescape_codes(Codes, Out),
-    string_codes(Field, Out).
-
-unescape_codes([], []).
-unescape_codes([34, 34|T], [34|R]) :- !, unescape_codes(T, R).
-unescape_codes([C|T], [C|R]) :- unescape_codes(T, R).
 
 strip_bom_field(S, Out) :-
     ( string_code(1, S, 239), string_code(2, S, 187), string_code(3, S, 191)
@@ -210,8 +234,6 @@ strip_bom_field(S, Out) :-
     ;   Out = S
     ).
 
-% Parse -?[0-9]+\.[0-9]{2} into exact integer cents; cut discards append/3
-% choicepoints so the main aggregation loop stays fully deterministic.
 parse_cents(S, Cents) :-
     string_codes(S, Codes),
     ( Codes = [45|Rest] -> Neg = true ; Rest = Codes, Neg = false ),
@@ -247,6 +269,4 @@ emit_line(Out, Key, Acc) :-
     fmt_cents(AmtSum, AS), fmt_cents(Mn, MS), fmt_cents(Mx, XS),
     format(string(Line), '~w ~d ~d ~w ~w ~w ~d ~d ~d~n',
            [Key, Cnt, IdSum, AS, MS, XS, Nd, NB, NT]),
-    nb_getval(pc_line, L0), L is L0 + 1, nb_setval(pc_line, L),
-    ( L =< 3 -> format(user_error, 'STAGE_PC out~w=~w~n', [L, Line]) ; true ),
     format(Out, '~w', [Line]).
