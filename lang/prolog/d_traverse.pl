@@ -33,6 +33,7 @@ main :-
     run_queries(Queries, 0, Head, To, Wt, Nxt, Dist, GenArr, HD, HU, Answers),
     length(Answers, NA),
     format(user_error, 'STAGE_PD answers=~w~n', [NA]),
+    ( nth1(12, Answers, A12) -> format(user_error, 'STAGE_PD ans12=~w~n', [A12]) ; true ),
     setup_call_cleanup(
         open(OutPath, write, Out),
         forall(member(A, Answers), writeln(Out, A)),

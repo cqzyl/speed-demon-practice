@@ -10,16 +10,23 @@
 :- dynamic seen_name/2.
 
 main :-
+    catch(main_body, E, (print_message(error, E), halt(1))).
+
+main_body :-
     current_prolog_flag(argv, [DataDir, OutDir]),
     !,
     atom_concat(DataDir, '/regions.csv', RegionsPath),
     atom_concat(DataDir, '/records.csv', RecordsPath),
     atom_concat(OutDir, '/aggregates.txt', OutPath),
     load_regions(RegionsPath, Regions),
+    assoc_size(Regions, NR),
+    format(user_error, 'STAGE_PC regions=~w~n', [NR]),
     read_file_to_string(RecordsPath, Buf, [encoding(octet)]),
     string_length(Buf, Len),
+    format(user_error, 'STAGE_PC buf=~w~n', [Len]),
     empty_assoc(Empty),
     process_records(Buf, Len, 1, Regions, Empty, Aggs),
+    format(user_error, 'STAGE_PC processed~n', []),
     assoc_to_list(Aggs, Pairs),
     setup_call_cleanup(
         open(OutPath, write, Out, [encoding(utf8)]),
