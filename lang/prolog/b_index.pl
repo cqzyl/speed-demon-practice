@@ -104,15 +104,19 @@ lower_code(C, L) :- C >= 65, C =< 90, !, L is C + 32.
 lower_code(C, C).
 
 tokenize(Text, Tokens) :-
+    nb_setval(last_step, tok_codes),
     string_codes(Text, Codes),
+    nb_setval(last_step, tok_loop),
     tok_loop(Codes, [], Tokens).
 
 tok_loop([], Cur, Tokens) :-
+    nb_setval(last_step, tok_flush_final),
     flush_token(Cur, Tokens).
 tok_loop([C|Cs], Cur, Tokens) :-
     (   token_code(C, T)
     ->  tok_loop(Cs, [T|Cur], Tokens)
-    ;   flush_token(Cur, Rest),
+    ;   nb_setval(last_step, tok_flush_mid),
+        flush_token(Cur, Rest),
         tok_loop(Cs, [], Rest)
     ).
 
@@ -122,7 +126,9 @@ token_code(C, L) :- C >= 65, C =< 90, L is C + 32.
 
 flush_token([], []) :- !.
 flush_token(Cur, [A]) :-
+    nb_setval(last_step, tok_reverse),
     reverse(Cur, RC),
+    nb_setval(last_step, tok_atom_codes),
     atom_codes(A, RC).
 
 pairs_for_doc([], _, Tail, Tail).
