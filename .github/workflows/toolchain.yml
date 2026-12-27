@@ -351,6 +351,7 @@ jobs:
         run: |
           set -euo pipefail
           perl -v | sed -n '2p'
+          mkdir -p .out/ref_d_tiny .out/ref_d_sample
           python3 -c "import sys; sys.path.insert(0,'track-d'); import d_traverse; d_traverse.main('.data/d/tiny-seed1','.out/ref_d_tiny'); d_traverse.main('.data/d/sample-seed1','.out/ref_d_sample')"
           mkdir -p .out/perl_d_tiny .out/perl_d_sample
           time perl lang/perl/d_traverse.pl .data/d/tiny-seed1 .out/perl_d_tiny
@@ -378,6 +379,7 @@ jobs:
         shell: bash
         run: |
           echo "tcl=[info patchlevel]" | tclsh
+          mkdir -p .out/ref_d_tiny .out/ref_d_sample
           python3 -c "import sys; sys.path.insert(0,'track-d'); import d_traverse; d_traverse.main('.data/d/tiny-seed1','.out/ref_d_tiny'); d_traverse.main('.data/d/sample-seed1','.out/ref_d_sample')"
           mkdir -p .out/tcl_d_tiny .out/tcl_d_sample
           set +e
@@ -418,6 +420,7 @@ jobs:
         shell: bash
         run: |
           swipl --version
+          mkdir -p .out/ref_d_tiny .out/ref_d_sample
           python3 -c "import sys; sys.path.insert(0,'track-d'); import d_traverse; d_traverse.main('.data/d/tiny-seed1','.out/ref_d_tiny'); d_traverse.main('.data/d/sample-seed1','.out/ref_d_sample')"
           mkdir -p .out/prolog_d_tiny .out/prolog_d_sample
           set +e
@@ -458,6 +461,7 @@ jobs:
         shell: bash
         run: |
           (a68g --version 2>&1 || true) | head -2
+          mkdir -p .out/ref_d_tiny .out/ref_d_sample
           python3 -c "import sys; sys.path.insert(0,'track-d'); import d_traverse; d_traverse.main('.data/d/tiny-seed1','.out/ref_d_tiny'); d_traverse.main('.data/d/sample-seed1','.out/ref_d_sample')"
           mkdir -p .out/a68_d_tiny .out/a68_d_sample
           : > .out/a68_d_tiny/distances.txt
@@ -590,5 +594,47 @@ jobs:
           cat .out/diag_pc.txt
           if [ "$rc" -ne 0 ]; then
             { head -5 .out/diag_pc.txt; grep -iE "error|exception|undefined|syntax|failed" .out/diag_pc.txt | head -4; } | cut -c1-220 | while IFS= read -r line; do echo "::error::$line"; done
+            exit "$rc"
+          fi
+
+  algol68-track-c:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Algol 68 Genie
+        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends algol68g
+      - name: Generate seed-1 tiny and sample Track C data
+        run: |
+          python3 generators/c_join.py --seed 1 --scale tiny --out .data/c/tiny-seed1
+          python3 generators/c_join.py --seed 1 --scale sample --out .data/c/sample-seed1
+      - name: Official reference vs Algol 68 Genie (byte-exact)
+        shell: bash
+        run: |
+          (a68g --version 2>&1 || true) | head -2
+          python3 -c "import sys; sys.path.insert(0,'track-c'); import c_join; c_join.main('.data/c/tiny-seed1','.out/ref_c_tiny'); c_join.main('.data/c/sample-seed1','.out/ref_c_sample')"
+          mkdir -p .out/a68_c_tiny .out/a68_c_sample
+          : > .out/a68_c_tiny/aggregates.txt
+          : > .out/a68_c_sample/aggregates.txt
+          set +e
+          (
+            set -euo pipefail
+            echo "=== TINY ==="
+            time (printf '%s %s\n' .data/c/tiny-seed1 .out/a68_c_tiny | a68g --heap 1G --handles 512M --frame 64M --stack 64M lang/algol68/c_join.a68)
+            echo "=== SAMPLE ==="
+            time (printf '%s %s\n' .data/c/sample-seed1 .out/a68_c_sample | a68g --heap 1G --handles 512M --frame 64M --stack 64M lang/algol68/c_join.a68)
+            echo "=== CMP ==="
+            cmp .out/ref_c_tiny/aggregates.txt .out/a68_c_tiny/aggregates.txt
+            cmp .out/ref_c_sample/aggregates.txt .out/a68_c_sample/aggregates.txt
+            echo "TINY_SHA $(sha256sum .out/a68_c_tiny/aggregates.txt | cut -d' ' -f1)"
+            echo "SAMPLE_SHA $(sha256sum .out/a68_c_sample/aggregates.txt | cut -d' ' -f1)"
+            [ "$(sha256sum .out/a68_c_tiny/aggregates.txt | cut -d' ' -f1)" = "e4e43bc39920e9d446c3fcd700fdd35b3959e9495c6aaa738491df38a1aed733" ]
+            [ "$(sha256sum .out/a68_c_sample/aggregates.txt | cut -d' ' -f1)" = "9035fed36823232dd41ae2d1b9d6d21aa7c73f49d8e95647e953a89d5ebe9a66" ]
+            echo "ALGOL68_TRACK_C_BYTE_EXACT_PASS"
+          ) > .out/diag_ac.txt 2>&1
+          rc=$?
+          cat .out/diag_ac.txt
+          if [ "$rc" -ne 0 ]; then
+            { head -5 .out/diag_ac.txt; grep -iE "error|exception|undefined|syntax|failed" .out/diag_ac.txt | head -4; } | cut -c1-220 | while IFS= read -r line; do echo "::error::$line"; done
             exit "$rc"
           fi

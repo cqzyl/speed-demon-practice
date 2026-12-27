@@ -109,12 +109,16 @@ while {$pos < $total} {
     # amount in exact cents
     set neg [expr {[string index $buf $pos] eq "-"}]
     if {$neg} { incr pos }
-    set m [match_at $buf $pos {([0-9]+)\.([0-9]{2})}]
-    scan [string range $buf [lindex [lindex $m 1] 0] [lindex [lindex $m 1] 1]] %d whole_n
-    scan [string range $buf [lindex [lindex $m 2] 0] [lindex [lindex $m 2] 1]] %d frac_n
-    set cents [expr {$whole_n * 100 + $frac_n}]
-    if {$neg} { set cents [expr {-$cents}] }
-    set pos [expr {[lindex [lindex $m 0] 1] + 1}]
+    if {[regexp -start $pos -indices -- {([0-9]+)\.([0-9]{2})} $buf m gwhole gfrac]
+        && [lindex $m 0] == $pos} {
+        scan [string range $buf [lindex $gwhole 0] [lindex $gwhole 1]] %d whole_n
+        scan [string range $buf [lindex $gfrac 0] [lindex $gfrac 1]] %d frac_n
+        set cents [expr {$whole_n * 100 + $frac_n}]
+        if {$neg} { set cents [expr {-$cents}] }
+        set pos [expr {[lindex $m 1] + 1}]
+    } else {
+        error "bad amount at $pos"
+    }
 
     # record terminator: CRLF, LF or CR
     set ch [string index $buf $pos]

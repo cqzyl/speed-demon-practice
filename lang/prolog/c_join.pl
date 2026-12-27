@@ -85,8 +85,6 @@ process_records(S, Len, I0, Regions, A0, A) :-
       string_length(NameS, NL),
       string_length(NoteS, NTL),
       arg(7, Acc, NB0), NB is NB0 + NL, nb_setarg(7, Acc, NB),
-      NBT is NB + NTL,
-      % note bytes are tracked separately below via a second dynamic counter
       note_bytes_add(Country, NTL),
       process_records(S, Len, I2, Regions, A1, A)
     ).
@@ -117,7 +115,7 @@ scan_record(S, Len, I, Mode, Cur, FRev, Fields, NextI) :-
         ; finish_at_eof(Mode, Cur, FRev, Fields), NextI is Len + 1 )
     ;   string_code(I, S, C),
         ( C =:= 10 ; C =:= 13 ),
-        ( Mode =:= 0 ; Mode =:= 2 ; Mode =:= 3 )
+        ( Mode =:= 0 ; Mode =:= 1 ; Mode =:= 3 )
     ->  push_field(Mode, Cur, FRev, FRev1),
         reverse(FRev1, Fields),
         I1 is I + 1,

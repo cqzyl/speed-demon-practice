@@ -1,0 +1,366 @@
+# Speed Demon II practice - Track C (Join) in Algol 68 Genie (a68g). #
+#   printf '%s %s\n' <data_dir> <out_dir> \ #
+#     | a68g --heap 1G --handles 512M --frame 64M --stack 64M lang/algol68/c_join.a68 #
+# Reads regions.csv and records.csv, writes aggregates.txt byte-for-byte #
+# equivalent to track-c/c_join.py. #
+# Strategy: regions in a flat open-addressing INT hash; countries indexed by #
+# packed 3-letter code; distinct names interned by 31-bit rolling hash with #
+# exact CHAR-pool comparison (no per-name STRING handles); records read as #
+# physical lines reassembled into logical records when a quoted field has an #
+# embedded bare LF; byte offsets only, no per-field STRING slices. #
+# Toolchain note (2026-12-27): practice-repo artefact only. Never push to the #
+# 2027 car repository before the 2027-01-29 15:00 UTC kickoff. #
+
+INT rhsize = 1048583, nhsize = 2097153;
+INT maxregions = 300000, maxcountries = 300, maxnames = 1200000;
+INT maxnpool = 40000000;
+
+[1 : rhsize] INT rhkey, rhcid;
+[1 : nhsize] INT nhhead;
+[1 : maxnames] INT nnext, ncid, noff, nlen, nhash;
+[1 : maxnpool] CHAR npool;
+[0 : maxcountries] LONG INT cpack;
+[0 : maxcountries] STRING cname;
+[0 : maxcountries] INT acnt, andistinct;
+[0 : maxcountries] LONG INT aidsum, amtsum, amn, amx, anb, ann;
+
+INT nregions := 0, ncountries := 0, nnames := 0, npooluse := 0;
+INT unmatched := 0;
+
+PROC hash int = (INT x, INT mod) INT:
+  ( INT h := x * 2654435761 MOD mod; ABS h );
+
+PROC lower hash init = (INT cid, INT mod) INT:
+  ( INT h := (cid + 3) * 131; ABS (h MOD mod) );
+
+PROC hash span = (INT cid, STRING s, INT from, INT to, INT mod) INT:
+  ( INT h := lower hash init(cid, mod);
+    FOR i FROM from TO to DO
+      h := ((h * 131) + ABS s[i]) MOD mod
+    OD;
+    h
+  );
+
+PROC country index = (STRING c) INT:
+  ( INT pk := 0;
+    FOR i FROM LWB c TO UPB c WHILE i < LWB c + 3 DO pk := pk * 256 + ABS c[i] OD;
+    INT idx := 0;
+    FOR k FROM 0 TO ncountries DO
+      IF cpack[k] = pk THEN idx := k; GOTO found country FI
+    OD;
+    ncountries +:= 1;
+    idx := ncountries;
+    cpack[idx] := pk;
+    cname[idx] := c;
+    acnt[idx] := 0; andistinct[idx] := 0;
+    aidsum[idx] := 0; amtsum[idx] := 0;
+    anb[idx] := 0; ann[idx] := 0;
+    found country: idx
+  );
+
+PROC region lookup = (INT rid, REF INT cid) BOOL:
+  ( BOOL found := FALSE;
+    INT h := ABS (rid MOD rhsize) + 1;
+    WHILE rhkey[h] /= -1 DO
+      IF rhkey[h] = rid THEN
+        cid := rhcid[h];
+        found := TRUE;
+        GOTO region found
+      FI;
+      h +:= 1;
+      IF h > rhsize THEN h := 1 FI
+    OD;
+    region found: found
+  );
+
+# Returns 0 if new, else entry index. Compares unescaped name span exactly. #
+PROC intern name = (INT cid, STRING s, INT from, INT to) INT:
+  ( INT h := hash span(cid, s, from, to, nhsize) + 1;
+    INT ent := nhhead[h];
+    WHILE ent /= 0 DO
+      IF ncid[ent] = cid THEN
+        INT ln = nlen[ent], off = noff[ent];
+        BOOL same := (ln = unescaped length(s, from, to));
+        IF same THEN same := pool matches span(off, ln, s, from, to) FI;
+        IF same THEN GOTO name found FI
+      FI;
+      ent := nnext[ent]
+    OD;
+    nnames +:= 1;
+    ent := nnames;
+    INT startpool := npooluse + 1;
+    INT j := from;
+    WHILE j <= to DO
+      BOOL esc := FALSE;
+      IF s[j] = """" THEN
+        IF j < to THEN
+          IF s[j + 1] = """" THEN esc := TRUE FI
+        FI
+      FI;
+      IF esc THEN
+        npooluse +:= 1;
+        npool[npooluse] := s[j];
+        j +:= 1
+      ELSE
+        npooluse +:= 1;
+        npool[npooluse] := s[j]
+      FI;
+      j +:= 1
+    OD;
+    noff[ent] := startpool;
+    nlen[ent] := npooluse - startpool + 1;
+    ncid[ent] := cid;
+    nhash[ent] := h;
+    nnext[ent] := nhhead[h];
+    nhhead[h] := ent;
+    ent := 0;
+    name found: ent
+  );
+
+PROC has bom = (STRING s) BOOL:
+  ( BOOL ok := FALSE;
+    IF LWB s = 1 AND UPB s >= 3 THEN
+      IF ABS s[1] = 239 THEN
+        IF ABS s[2] = 187 THEN
+          IF ABS s[3] = 191 THEN ok := TRUE FI
+        FI
+      FI
+    FI;
+    ok
+  );
+
+PROC parse digits = (STRING s, INT from, INT to) INT:
+  ( INT v := 0;
+    FOR i FROM from TO to DO v := v * 10 + (ABS s[i] - 48) OD;
+    v
+  );
+
+PROC parse cents = (STRING s, INT from, INT to) LONG INT:
+  ( INT i := from;
+    BOOL neg := FALSE;
+    IF s[i] = "-" THEN neg := TRUE; i +:= 1 FI;
+    LONG INT whole := 0;
+    BOOL dot := FALSE;
+    WHILE i <= to AND NOT dot DO
+      IF s[i] = "." THEN dot := TRUE
+      ELSE whole := whole * 10 + (ABS s[i] - 48); i +:= 1 FI
+    OD;
+    i +:= 1;  # skip '.' #
+    LONG INT cents := whole * 100 + (ABS s[i] - 48) * 10 + (ABS s[i + 1] - 48);
+    IF neg THEN -cents ELSE cents FI
+  );
+
+PROC unescaped length = (STRING s, INT from, INT to) INT:
+  ( INT n := 0, i := from;
+    WHILE i <= to DO
+      n +:= 1;
+      IF s[i] = """" THEN
+        IF i < to THEN
+          IF s[i + 1] = """" THEN i +:= 1 FI
+        FI
+      FI;
+      i +:= 1
+    OD;
+    n
+  );
+
+PROC pool matches span = (INT off, INT ln, STRING s, INT from, INT to) BOOL:
+  ( INT j := from, k := 1;
+    BOOL same := TRUE;
+    WHILE k <= ln DO
+      IF npool[off + k - 1] /= s[j] THEN
+        same := FALSE; GOTO match done
+      FI;
+      IF s[j] = """" THEN
+        IF j < to THEN
+          IF s[j + 1] = """" THEN j +:= 1 FI
+        FI
+      FI;
+      j +:= 1;
+      k +:= 1
+    OD;
+    match done: same
+  );
+
+INT currid := 0, currcid := 0, gns := 1, gne := 0, gnotelen := 0;
+
+PROC finish field = (INT fi, STRING rec, INT from, INT to) VOID:
+  ( IF fi = 0 THEN
+      currid := parse digits(rec, from, to)
+    ELIF fi = 1 THEN
+      gns := from;
+      gne := to
+    ELIF fi = 2 THEN
+      gnotelen := unescaped length(rec, from, to)
+    ELIF fi = 3 THEN
+      INT rid = parse digits(rec, from, to);
+      INT cid := 0;
+      IF region lookup(rid, cid) THEN currcid := cid
+      ELSE currcid := unmatched FI
+    ELSE
+      LONG INT cents = parse cents(rec, from, to);
+      INT cid = currcid;
+      INT found = intern name(cid, rec, gns, gne);
+      IF found = 0 THEN andistinct[cid] +:= 1 FI;
+      anb[cid] +:= unescaped length(rec, gns, gne);
+      ann[cid] +:= gnotelen;
+      acnt[cid] +:= 1;
+      aidsum[cid] +:= currid;
+      amtsum[cid] +:= cents;
+      IF acnt[cid] = 1 THEN
+        amn[cid] := cents;
+        amx[cid] := cents
+      ELSE
+        IF cents < amn[cid] THEN amn[cid] := cents FI;
+        IF cents > amx[cid] THEN amx[cid] := cents FI
+      FI
+    FI
+  );
+
+PROC parse record = (STRING rec) VOID:
+  ( INT rlen = UPB rec;
+    INT fi := 0, fs := 1, i := 1, mode := 0;
+    # modes: 0 field start, 1 unquoted, 2 quoted, 3 after close quote, 4 awaiting comma #
+    WHILE i <= rlen DO
+      INT c = ABS rec[i];
+      IF mode = 0 THEN
+        IF c = 34 THEN mode := 2; fs := i + 1
+        ELIF c = 44 THEN finish field(fi, rec, fs, fs - 1); fi +:= 1; fs := i + 1
+        ELSE mode := 1 FI
+      ELIF mode = 1 THEN
+        IF c = 44 THEN finish field(fi, rec, fs, i - 1); fi +:= 1; fs := i + 1; mode := 0 FI
+      ELIF mode = 2 THEN
+        IF c = 34 THEN
+          BOOL esc := FALSE;
+          IF i < rlen THEN
+            IF ABS rec[i + 1] = 34 THEN esc := TRUE FI
+          FI;
+          IF esc THEN
+            i +:= 1
+          ELSE
+            finish field(fi, rec, fs, i - 1); fi +:= 1; mode := 3
+          FI
+        FI
+      ELIF mode = 3 THEN
+        IF c = 34 THEN mode := 2
+        ELIF c = 44 THEN fs := i + 1; mode := 0
+        ELSE print(("::error::bad char after quote", newline)); stop FI
+      ELSE
+        IF c = 44 THEN fs := i + 1; mode := 0
+        ELSE print(("::error::bad char after quoted field", newline)); stop FI
+      FI;
+      i +:= 1
+    OD;
+    IF mode = 0 THEN finish field(fi, rec, fs, fs - 1)
+    ELIF mode = 1 THEN finish field(fi, rec, fs, rlen)
+    FI
+  );
+
+PROC fmt cents = (LONG INT c) STRING:
+  ( STRING s := "";
+    LONG INT a := c;
+    IF c < 0 THEN s := "-"; a := -c FI;
+    LONG INT w = a % 100, f = a MOD 100;
+    STRING fs;
+    IF f < 10 THEN fs := "0" + whole(f, 0) ELSE fs := whole(f, 0) FI;
+    s + whole(w, 0) + "." + fs
+  );
+
+BEGIN
+  STRING args;
+  get(stand in, (args, newline));
+  STRING datadir, outdir;
+  INT sp := 0;
+  FOR i FROM LWB args TO UPB args DO
+    IF args[i] = " " AND sp = 0 THEN sp := i FI
+  OD;
+  datadir := args[LWB args : sp - 1];
+  outdir := args[sp + 1 : UPB args];
+
+  FOR i TO rhsize DO rhkey[i] := -1 OD;
+  FOR i TO nhsize DO nhhead[i] := 0 OD;
+  cpack[0] := -1;
+
+  # regions.csv #
+  FILE fr, fc, fo;
+  STRING line, rec := "";
+  STRING lf := REPR 10;
+  INT rc := open(fr, datadir + "/regions.csv", stand in channel);
+  get(fr, (line, newline));   # header #
+  BOOL more := TRUE;
+  WHILE more DO
+    STRING rline;
+    get(fr, (rline, newline));
+    INT comma := 0;
+    FOR q FROM LWB rline TO UPB rline DO
+      IF rline[q] = "," AND comma = 0 THEN comma := q FI
+    OD;
+    INT rid = parse digits(rline, LWB rline, comma - 1);
+    STRING country = rline[comma + 1 : UPB rline];
+    INT h := ABS (rid MOD rhsize) + 1;
+    WHILE rhkey[h] /= -1 DO h +:= 1; IF h > rhsize THEN h := 1 FI OD;
+    rhkey[h] := rid;
+    rhcid[h] := country index(country);
+    nregions +:= 1;
+    more := NOT end of file(fr)
+  OD;
+  close(fr);
+  unmatched := country index("_UNMATCHED");
+
+  # records.csv: reassemble logical records across quoted embedded LFs #
+  rc := open(fc, datadir + "/records.csv", stand in channel);
+  INT parity := 0;
+  get(fc, (line, newline));   # BOM + records header #
+  more := TRUE;
+  WHILE more DO
+    INT p0 := parity;
+    get(fc, (line, newline));
+    IF p0 = 0 AND has bom(line) THEN
+      line := line[4 : UPB line]
+    FI;
+    INT q := LWB line;
+    WHILE q <= UPB line DO
+      IF line[q] = """" THEN
+        BOOL esc := FALSE;
+        IF q < UPB line THEN
+          IF line[q + 1] = """" THEN esc := TRUE FI
+        FI;
+        IF esc THEN q +:= 1
+        ELSE parity := (parity + 1) MOD 2 FI
+      FI;
+      q +:= 1
+    OD;
+    IF parity = 0 THEN
+      IF p0 = 0 THEN rec := line ELSE rec +:= lf + line FI;
+      parse record(rec);
+      sweep heap
+    ELSE
+      IF p0 = 0 THEN rec := line ELSE rec +:= lf + line FI
+    FI;
+    more := NOT end of file(fc)
+  OD;
+  close(fc);
+
+  # sort country indices by packed code (UTF-8 / ASCII byte order) #
+  INT lastc = ncountries;
+  [0 : lastc] INT ord;
+  FOR i FROM 1 TO lastc DO ord[i] := i OD;
+  FOR i FROM 1 TO lastc - 1 DO
+    FOR j FROM i + 1 TO lastc DO
+      IF cpack[ord[j]] < cpack[ord[i]] THEN
+        INT t = ord[i]; ord[i] := ord[j]; ord[j] := t
+      FI
+    OD
+  OD;
+
+  rc := open(fo, outdir + "/aggregates.txt", stand out channel);
+  FOR k FROM 1 TO lastc DO
+    INT c = ord[k];
+    IF acnt[c] > 0 THEN
+      put(fo, (cname[c], " ", whole(acnt[c], 0), " ", whole(aidsum[c], 0), " ",
+             fmt cents(amtsum[c]), " ", fmt cents(amn[c]), " ", fmt cents(amx[c]), " ",
+             whole(andistinct[c], 0), " ", whole(anb[c], 0), " ", whole(ann[c], 0), newline))
+    FI
+  OD;
+  close(fo)
+END
