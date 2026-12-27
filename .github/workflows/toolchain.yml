@@ -648,6 +648,7 @@ jobs:
       - name: Static foreign-library / FFI audit (advisory until 01-27 official allowlist)
         shell: bash
         run: |
+          mkdir -p .out
           python3 tools/check_foreign_libs.py --json > .out/foreign_lib_audit.json || true
           python3 tools/check_foreign_libs.py
           python3 - <<'PY'
