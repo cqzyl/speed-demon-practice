@@ -20,6 +20,7 @@ get_time_stamp(T) :- get_time(T).
 
 main_body :-
     get_time_stamp(T0),
+    nb_setval(pc_t0, T0),
     current_prolog_flag(argv, [DataDir, OutDir]),
     !,
     atom_concat(DataDir, '/regions.csv', RegionsPath),
@@ -163,7 +164,12 @@ consume(Buf, Regions, CtryTbl, SeenTbl, SeenSize, Sub, N0, N) :-
     string_length(NoteS, NTL),
     arg(7, Acc, NB0), NB is NB0 + NL, nb_setarg(7, Acc, NB),
     arg(8, Acc, NT0), NT is NT0 + NTL, nb_setarg(8, Acc, NT),
-    N is N0 + 1.
+    N is N0 + 1,
+    ( N mod 25000 =:= 0
+    -> nb_getval(pc_t0, T0), get_time(T), Elapsed is T - T0,
+       format(user_error, 'STAGE_PC progress=~w elapsed=~2f~n', [N, Elapsed])
+    ;  true
+    ).
 
 dict_range(Key, Dict, Range) :-
     ( get_dict(Key, Dict, Range) -> true ; Range = 0-0 ).
