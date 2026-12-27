@@ -132,8 +132,13 @@ process_records(Buf, Len, Re, Regions, CtryTbl, SeenTbl, SeenSize, I0) :-
         format(user_error, 'STAGE_PC NOMATCH from0=~w peek=~w~n', [From0, Peek]),
         fail
       ),
-      get_dict(0, Sub, From0-MatchLen),
-      MatchLen > 0,
+      ( From0 =:= 34 -> format(user_error, 'STAGE_PC first_sub=~w~n', [Sub]) ; true ),
+      get_dict(0, Sub, M0-MatchLen),
+      ( M0 =:= From0, MatchLen > 0 -> true
+      ; format(user_error, 'STAGE_PC BADMATCH from0=~w got=~w-~w~n',
+               [From0, M0, MatchLen]),
+        fail
+      ),
       NextI is I1 + MatchLen,
       dict_range(1, Sub, Q1S-Q1L), dict_range(2, Sub, U1S-U1L),
       dict_range(3, Sub, Q2S-Q2L), dict_range(4, Sub, U2S-U2L),
