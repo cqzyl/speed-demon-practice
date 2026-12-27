@@ -143,9 +143,14 @@ consume(_Buf, Regions, CtryTbl, SeenTbl, SeenSize, Sub, N0, N) :-
     number_string(Id, IdS),
     number_string(Rid, RidS),
     parse_cents(AmtS, Cents),
-    ( memberchk(N0, [29, 584, 812, 877, 1032, 1167])
-    -> format(user_error, 'STAGE_PC bomrec=~w idraw=~w id=~w rid=~w~n',
-              [N0, IdRaw, Id, Rid])
+    ( ( string_code(1, IdRaw, C1), C1 > 127 )
+    -> format(user_error, 'STAGE_PC rawbom=~w idraw=~w id=~w rid=~w cents=~w~n',
+              [N0, IdRaw, Id, Rid, Cents])
+    ;  true
+    ),
+    ( memberchk(Id, [30, 585, 813, 878, 1033, 1168])
+    -> format(user_error, 'STAGE_PC bomid=~w idraw=~w rid=~w cents=~w~n',
+              [N0, IdRaw, Rid, Cents])
     ;  true
     ),
     ( get_assoc(Rid, Regions, Country) -> true ; Country = "_UNMATCHED" ),
