@@ -1,4 +1,4 @@
-name: Four-language toolchain smoke + Perl/Tcl Track A
+name: Four-language toolchain smoke + Perl/Tcl/Prolog Track A
 
 # 2027 race images (Perl / SWI-Prolog / Algol 68 Genie / Tcl) are built from source
 # and published 2027-01-27. Until then this workflow verifies the practice toolchain
@@ -114,3 +114,31 @@ jobs:
           [ "$(sha256sum .out/tcl_tiny/summary.txt | cut -d' ' -f1)" = "c24fa507c963eaeac9224fd8435019b4f4e8c002ece7e32f316681a3957eb92f" ]
           [ "$(sha256sum .out/tcl_sample/summary.txt | cut -d' ' -f1)" = "ca6311bbeb536fa55d85265bf6fd3d24cc9586f13de1ac73bd2a23ac3893aac3" ]
           echo "TCL_TRACK_A_BYTE_EXACT_PASS"
+
+  prolog-track-a:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install SWI-Prolog
+        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends swi-prolog-nox
+      - name: Generate seed-1 tiny and sample Track A data
+        run: |
+          python3 generators/a_ingest.py --seed 1 --scale tiny --out .data/a/tiny-seed1
+          python3 generators/a_ingest.py --seed 1 --scale sample --out .data/a/sample-seed1
+      - name: Official reference vs SWI-Prolog (byte-exact)
+        shell: bash
+        run: |
+          set -euo pipefail
+          swipl --version
+          python3 -c "import sys; sys.path.insert(0,'reference'); import a_ingest; a_ingest.main('.data/a/tiny-seed1','.out/ref_tiny'); a_ingest.main('.data/a/sample-seed1','.out/ref_sample')"
+          mkdir -p .out/prolog_tiny .out/prolog_sample
+          time swipl -q -f lang/prolog/a_ingest.pl -g main -t halt -- .data/a/tiny-seed1 .out/prolog_tiny
+          time swipl -q -f lang/prolog/a_ingest.pl -g main -t halt -- .data/a/sample-seed1 .out/prolog_sample
+          cmp .out/ref_tiny/summary.txt .out/prolog_tiny/summary.txt
+          cmp .out/ref_sample/summary.txt .out/prolog_sample/summary.txt
+          echo "TINY_SHA $(sha256sum .out/prolog_tiny/summary.txt | cut -d' ' -f1)"
+          echo "SAMPLE_SHA $(sha256sum .out/prolog_sample/summary.txt | cut -d' ' -f1)"
+          [ "$(sha256sum .out/prolog_tiny/summary.txt | cut -d' ' -f1)" = "c24fa507c963eaeac9224fd8435019b4f4e8c002ece7e32f316681a3957eb92f" ]
+          [ "$(sha256sum .out/prolog_sample/summary.txt | cut -d' ' -f1)" = "ca6311bbeb536fa55d85265bf6fd3d24cc9586f13de1ac73bd2a23ac3893aac3" ]
+          echo "PROLOG_TRACK_A_BYTE_EXACT_PASS"
