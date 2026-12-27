@@ -274,9 +274,9 @@ jobs:
           (
             set -euo pipefail
             echo "=== TINY ==="
-            time swipl -q -f lang/prolog/b_index.pl -g main -t halt -- .data/b/tiny-seed1 .out/prolog_b_tiny
+            time swipl -f lang/prolog/b_index.pl -g main -t halt -- .data/b/tiny-seed1 .out/prolog_b_tiny
             echo "=== SAMPLE ==="
-            time swipl -q -f lang/prolog/b_index.pl -g main -t halt -- .data/b/sample-seed1 .out/prolog_b_sample
+            time swipl -f lang/prolog/b_index.pl -g main -t halt -- .data/b/sample-seed1 .out/prolog_b_sample
             echo "=== CMP ==="
             cmp .out/ref_b_tiny/results.txt .out/prolog_b_tiny/results.txt
             cmp .out/ref_b_sample/results.txt .out/prolog_b_sample/results.txt
@@ -289,6 +289,7 @@ jobs:
           rc=$?
           cat .out/diag_pb.txt
           if [ "$rc" -ne 0 ]; then
-            tail -60 .out/diag_pb.txt | cut -c1-280 | while IFS= read -r line; do echo "::error::$line"; done
+            head -25 .out/diag_pb.txt | cut -c1-280 | while IFS= read -r line; do echo "::error::$line"; done
+            grep -iE "error|exception|warning|failed|syntax|undefined|permission|existence" .out/diag_pb.txt | head -25 | cut -c1-280 | while IFS= read -r line; do echo "::error::$line"; done
             exit "$rc"
           fi
