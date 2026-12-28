@@ -78,6 +78,28 @@ timeout risk. Track B was therefore the first optimisation target.
 * Both optimisations are measured on distro `perl` in `ubuntu-24.04`, not the
   2027-01-27 source-built pin image; re-run `perf.yml` on the official images.
 
+## Perl Track D v3 (`2a09f96`, measured in run `52301097957`)
+
+Two-pass CSR build: pass 1 counts out/in degrees, pass 2 reads `graph.txt` again
+and fills `@to/@wt/@rto/@rwt` directly, so the three `@eu/@ev/@ew` edge-tuple
+arrays are never materialised (~3*m Perl scalars avoided). One extra sequential
+read of the 120 MB graph file costs ~1 s.
+
+| version | wall s | peak RSS MB | code bytes (D / lang) | output sha256 |
+|---|---|---|---|---|
+| v2 (`2b27853`, bidirectional + edge-tuple arrays) | **136.90** | 3,220.1 | 4,628 / 17,460 | `a23dbdf0a3e49cc8901310a9ee1dc6a9a569a85297b6da75c2a7002cb2ed277e` |
+| **v3 (`2a09f96`, two-pass CSR)** | 155.72 | **2,186.4** | 4,752 / 17,584 | `a23dbdf0a3e49cc8901310a9ee1dc6a9a569a85297b6da75c2a7002cb2ed277e` |
+
+* **−1,033.7 MB peak RSS (−32.1%)** for **+18.82 s (+13.7%)**; 4 GB ceiling
+  headroom improves from ~0.78 GB to ~1.81 GB, and memory (a scored axis) drops
+  materially. Byte-exact full output unchanged (same sha256 as all earlier D ports).
+* Local tiny/sample byte-exact: `ecaca77d…` / `a4c76ed0…`; sample wall 42.075 s
+  vs v2 42.446 s (Git Perl 5.36 on Windows).
+* Gate CI for `2a09f96`: **21/21 check-runs success**, `compliance-audit` 0 blockers;
+  full D probe job `161747915927` success.
+* **A/B choice deferred to 01-27 official-image rebase**: v2 = time-optimal,
+  v3 = memory/headroom-optimal; both are official-image unverified.
+
 ## What the numbers say
 
 * Perl is the only column that is fastest-or-near-fastest on every track, uses
