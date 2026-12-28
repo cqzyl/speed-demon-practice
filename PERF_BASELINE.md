@@ -39,13 +39,30 @@ file for algol68); the byte-exactness of those two cells is covered by the gates
 | prolog C | FAIL rc=1 (stack limit, 2 GB set) | 7.57 | 688.6 |
 | prolog D | OK | 257.17 | 917.0 |
 | algol68 A–D | FAIL rc=1 (D 0.33 s = output not pre-created that run; A 47.6 s / C 175.8 s runtime/heap error, message on stdout not captured) | — | — |
-| tcl A–D | still running when this file was last written | — | — |
+| tcl A | OK | 9.73 | 283.4 |
+| tcl B | OK | 528.37 | **5,303.3** |
+| tcl C | OK | 52.88 | 1,308.3 |
+| tcl D | OK | **997.50** | 3,958.5 |
 
-Perl is the only language that completed all four tracks at `full`, with every
-track under 2.4 GB. But B (552.7 s) and D (219.3 s) are an order of magnitude
-slower than the A/C figures, and Track B's reference runs 27.2 s at `full` on an
-M4 Pro — against `timeout_s = 10 x reference` those two tracks carry real
-timeout risk. Track B is therefore the first optimisation target.
+Perl is the only language that completed all four tracks at `full` within the
+4 GB ceiling: Tcl also completed all four, but B peaked at 5.30 GB and D took
+997.5 s. But Perl B (552.7 s) and D (219.3 s) were an order of magnitude slower
+than the A/C figures, and Track B's reference runs 27.2 s at `full` on an
+M4 Pro — against `timeout_s = 10 x reference` those two tracks carried real
+timeout risk. Track B was therefore the first optimisation target.
+
+## Perl Track B optimisation (`916664d`, measured in run `52209949482`)
+
+| version | wall s | peak RSS MB | code bytes (B / lang) | output sha256 |
+|---|---|---|---|---|
+| baseline (`lang/perl/b_index.pl`, nested hash-of-hashes) | 552.65 | 2,386.0 | ~3,900 / 12,181 | `f86973c210228141bcb6f1f1b10188ad2a9b65f71e7cd7cf4590b38de4e80927` |
+| **v2 (`916664d`, packed postings -> bitset + C-level string bitwise bool + lookup-table accounting)** | **175.44** | **2,743.9** | **7,494 / 15,618** | `f86973c210228141bcb6f1f1b10188ad2a9b65f71e7cd7cf4590b38de4e80927` |
+
+* **3.15x faster**, byte-exact full output (same sha256 as baseline and Tcl B),
+  RSS +357.9 MB but still below the 4 GB ceiling; +3,437 code bytes (tradeoff:
+  time safety over code-size points).
+* Gate CI for `916664d`: **21/21 check-runs success**, `compliance-audit` 0 blockers.
+* Next optimisation target: **Perl Track D** (219.28 s / 1,251.7 MB).
 
 ## What the numbers say
 
