@@ -62,7 +62,21 @@ timeout risk. Track B was therefore the first optimisation target.
   RSS +357.9 MB but still below the 4 GB ceiling; +3,437 code bytes (tradeoff:
   time safety over code-size points).
 * Gate CI for `916664d`: **21/21 check-runs success**, `compliance-audit` 0 blockers.
-* Next optimisation target: **Perl Track D** (219.28 s / 1,251.7 MB).
+
+## Perl Track D optimisation (`2b27853`, measured in run `52211190639`)
+
+| version | wall s | peak RSS MB | code bytes (D / lang) | output sha256 |
+|---|---|---|---|---|
+| baseline (forward-star adjacency + per-query Dijkstra) | 219.28 | 1,251.7 | ~2,700 / 12,181 | `a23dbdf0a3e49cc8901310a9ee1dc6a9a569a85297b6da75c2a7002cb2ed277e` |
+| **v2 (`2b27853`, bidirectional Dijkstra + forward/reverse CSR)** | **136.90** | **3,220.1** | **4,628 / 17,460** | `a23dbdf0a3e49cc8901310a9ee1dc6a9a569a85297b6da75c2a7002cb2ed277e` |
+
+* **1.60x faster**, byte-exact full output (same sha256 as baseline, Tcl D and Prolog D),
+  RSS +1,968.4 MB to 3,220.1 MB — still inside the **4 GB ceiling** (confirmed in
+  `specs/b-index.md`), but with ~0.78 GB headroom; this trades the memory axis for
+  the time axis. Code bytes +~1,900 (D) / +5,279 (Perl column total).
+* Gate CI for `2b27853`: **21/21 check-runs success**, `compliance-audit` 0 blockers.
+* Both optimisations are measured on distro `perl` in `ubuntu-24.04`, not the
+  2027-01-27 source-built pin image; re-run `perf.yml` on the official images.
 
 ## What the numbers say
 
