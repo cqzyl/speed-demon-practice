@@ -1,0 +1,60 @@
+name: Perf probe (wall time + peak RSS + code bytes)
+
+# Practice-repo only. Measures our four-language ports against the seed-1
+# dataset on a stock ubuntu-24.04 runner with distro packages. These numbers are
+# a PROXY for the 2027-01-27 pin images (never an official score); they exist so
+# that "which language per track" and "does it survive the memory ceiling /
+# timeout at full scale" stop being guesses.
+on:
+  workflow_dispatch:
+    inputs:
+      scale:
+        description: 'dataset scale'
+        type: choice
+        default: sample
+        options: [sample, full]
+      tracks:
+        description: 'comma separated tracks, e.g. a,b,c,d'
+        default: a,b,c,d
+  push:
+    paths:
+      - 'tools/perf_probe.py'
+      - '.github/workflows/perf.yml'
+
+jobs:
+  perf:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        lang: [perl, tcl, prolog, algol68]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install runtime + GNU time
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          case "${{ matrix.lang }}" in
+            perl)    sudo apt-get install -y --no-install-recommends perl time ;;
+            tcl)     sudo apt-get install -y --no-install-recommends tcl time ;;
+            prolog)  sudo apt-get install -y --no-install-recommends swi-prolog-nox time ;;
+            algol68) sudo apt-get install -y --no-install-recommends algol68g time ;;
+          esac
+      - name: Probe ${{ matrix.lang }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 tools/perf_probe.py \
+            --lang "${{ matrix.lang }}" \
+            --tracks "${{ inputs.tracks || 'a,b,c,d' }}" \
+            --scale "${{ inputs.scale || 'sample' }}" \
+            --json "perf_${{ matrix.lang }}.json"
+      - name: Upload JSON
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: perf-${{ matrix.lang }}
+          path: perf_${{ matrix.lang }}.json
+          if-no-files-found: ignore
