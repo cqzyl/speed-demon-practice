@@ -26,18 +26,35 @@ because the probe did not pre-create the output file a68g needs (the CI gates do
 missing for those two cells only. Fixed in `85956cf` (probe touches the output
 file for algol68); the byte-exactness of those two cells is covered by the gates.
 
-## What the numbers say (before the full-scale run returns)
+## full-scale run (`52201985519`, seed-1 `full`) — the decisive result
+
+| port | result | wall s | peak RSS MB |
+|---|---|---|---|
+| perl A | OK | 3.15 | 144.8 |
+| perl B | OK | **552.65** | 2,386.0 |
+| perl C | OK | 13.94 | 438.1 |
+| perl D | OK | 219.28 | 1,251.7 |
+| prolog A | FAIL rc=2 (stack limit) | 9.01 | 1,836.2 |
+| prolog B | FAIL rc=2 (stack limit in `read_docs`) | 35.64 | 2,040.5 |
+| prolog C | FAIL rc=1 (stack limit, 2 GB set) | 7.57 | 688.6 |
+| prolog D | OK | 257.17 | 917.0 |
+| algol68 A–D | FAIL rc=1 (D 0.33 s = output not pre-created that run; A 47.6 s / C 175.8 s runtime/heap error, message on stdout not captured) | — | — |
+| tcl A–D | still running when this file was last written | — | — |
+
+Perl is the only language that completed all four tracks at `full`, with every
+track under 2.4 GB. But B (552.7 s) and D (219.3 s) are an order of magnitude
+slower than the A/C figures, and Track B's reference runs 27.2 s at `full` on an
+M4 Pro — against `timeout_s = 10 x reference` those two tracks carry real
+timeout risk. Track B is therefore the first optimisation target.
+
+## What the numbers say
 
 * Perl is the only column that is fastest-or-near-fastest on every track, uses
-  the least memory on every track, and ships the fewest code bytes.
-* Extrapolating RSS by dataset size (x10 to `full`) is rough, but it already
-  predicts several cells above a 4 GB ceiling and Algol 68 far past any plausible
-  `timeout_s = 10x reference`: prolog B/C and algol68 B/C/D are the obvious
-  failure candidates, tcl B/D and perl B are the borderline ones.
-* Consequence for the race plan: tiny/sample correctness gates do not prove the
-  port survives `full`. The four-language UDG/Grand-Chelem spread should not be
-  assumed viable until each cell passes a `full` run; a Perl-only four-track
-  submission (CLS / SEC / code-size) is the memory- and time-safe core.
-* The authoritative check is `workflow_dispatch` `perf.yml` with `scale=full`
-  (run `52201985519`, started 2026-12-28 09:24 Beijing) — results are appended
-  here once the job finishes.
+  the least memory on every track, and ships the fewest code bytes — and the
+  only one that survives `full` on all four tracks today.
+* tiny/sample correctness gates do not prove a port survives `full`: prolog
+  A/B/C and algol68 A–D all pass every tiny+sample gate yet fail at `full`.
+* Consequence for the race plan: the four-language UDG/Grand-Chelem spread
+  should not be assumed viable until each cell passes a `full` run; a Perl-only
+  four-track submission (CLS / SEC / code-size) is the memory- and time-safe
+  core, with Perl B/D performance work as the next task.
