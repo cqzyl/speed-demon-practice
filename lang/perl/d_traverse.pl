@@ -1,5 +1,7 @@
 #!/usr/bin/env perl
-# Track D (Traverse) in stock Perl: bidirectional Dijkstra over forward/reverse CSR.
+# Track D (Traverse) in stock Perl: two-pass CSR build + bidirectional Dijkstra.
+# Pass 1 counts out/in degrees; pass 2 fills forward/reverse CSR directly, so
+# the three edge-tuple arrays are never materialised (saves ~3*m scalars).
 # Usage: perl lang/perl/d_traverse.pl <data_dir> <out_dir>
 use strict;
 use warnings;
@@ -7,22 +9,17 @@ use warnings;
 my ($data_dir, $out_dir) = @ARGV;
 die "usage: $0 <data_dir> <out_dir>\n" unless defined $out_dir;
 
-open my $gf, '<', "$data_dir/graph.txt" or die "graph.txt: $!";
+my $graph_path = "$data_dir/graph.txt";
+open my $gf, '<', $graph_path or die "graph.txt: $!";
 my $first = <$gf>;
 defined $first or die "empty graph.txt";
 my ($n, $m) = split ' ', $first;
-my (@eu, @ev, @ew);
 my @od = (0) x $n;
 my @id = (0) x $n;
-my $e = 0;
 while (my $line = <$gf>) {
-    my ($u, $v, $w) = split ' ', $line;
-    $eu[$e] = $u;
-    $ev[$e] = $v;
-    $ew[$e] = $w;
+    my ($u, $v) = split ' ', $line;
     ++$od[$u];
     ++$id[$v];
-    ++$e;
 }
 close $gf;
 
@@ -38,12 +35,15 @@ for my $i (0 .. $n - 1) {
     $rcur[$i + 1] = $roff[$i + 1];
 }
 my (@to, @wt, @rto, @rwt);
-$#to = $e - 1;
-$#wt = $e - 1;
-$#rto = $e - 1;
-$#rwt = $e - 1;
-for my $i (0 .. $e - 1) {
-    my ($u, $v, $w) = ($eu[$i], $ev[$i], $ew[$i]);
+$#to = $m - 1;
+$#wt = $m - 1;
+$#rto = $m - 1;
+$#rwt = $m - 1;
+
+open $gf, '<', $graph_path or die "graph.txt: $!";
+<$gf>;    # skip header
+while (my $line = <$gf>) {
+    my ($u, $v, $w) = split ' ', $line;
     my $p = $cur[$u]++;
     $to[$p] = $v;
     $wt[$p] = $w;
@@ -51,7 +51,7 @@ for my $i (0 .. $e - 1) {
     $rto[$q] = $u;
     $rwt[$q] = $w;
 }
-undef @eu; undef @ev; undef @ew;
+close $gf;
 undef @od; undef @id; undef @cur; undef @rcur;
 
 open my $qf, '<', "$data_dir/queries.txt" or die "queries.txt: $!";
