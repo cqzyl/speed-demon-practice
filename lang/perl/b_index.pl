@@ -1,5 +1,7 @@
 #!/usr/bin/env perl
 # Speed Demon II practice — Track B (Index) in stock Perl (no XS, no C modules).
+# Fast variant: packed postings -> bitset index + C-level string bitwise boolean
+# algebra + lookup-table result accounting.
 #
 #   perl lang/perl/b_index.pl <data_dir> <out_dir>
 #
@@ -19,9 +21,12 @@ use warnings;
 my ($data_dir, $out_dir) = @ARGV;
 die "usage: b_index.pl <data_dir> <out_dir>\n" unless defined $out_dir;
 
-my %index;   # term => { doc_id => 1 }
-my @texts;   # doc_id => ASCII-lowercased raw text
+my %post;        # term => arrayref of ascending doc ids while df <= $BIG_DF
+my %bits;        # term => bit vector string, auto-extended by vec
+my %last_seen;   # term => last doc_id that contributed a posting
+my @texts;       # doc_id => ASCII-lowercased raw text
 
+my $BIG_DF = 64;
 open(my $docs, '<', "$data_dir/docs.txt") or die "open docs.txt: $!\n";
 binmode($docs);
 my $doc_id = 0;
@@ -31,83 +36,172 @@ while (my $line = <$docs>) {
     die "doc id out of order at $doc_id\n" unless defined $text && $id_field == $doc_id;
     $text =~ tr/A-Z/a-z/;
     $texts[$doc_id] = $text;
-    my %seen;
     while ($text =~ /([a-z0-9]+)/g) {
-        $seen{$1} = 1 unless exists $seen{$1};
-    }
-    for my $term (keys %seen) {
-        $index{$term}{$doc_id} = 1;
+        my $term = $1;
+        my $prev = $last_seen{$term};
+        next if defined($prev) && $prev == $doc_id;
+        $last_seen{$term} = $doc_id;
+        if (exists $bits{$term}) {
+            vec($bits{$term}, $doc_id, 1) = 1;
+        } else {
+            my $arr = $post{$term};
+            if (defined($arr) && @$arr >= $BIG_DF) {
+                my $b = '';
+                vec($b, $_, 1) = 1 for @$arr;
+                vec($b, $doc_id, 1) = 1;
+                $bits{$term} = $b;
+                delete $post{$term};
+            } else {
+                push @{$post{$term}}, $doc_id;
+            }
+        }
     }
     $doc_id++;
 }
 close $docs;
+%last_seen = ();
+my $N = $doc_id;
+my $BLEN = int(($N + 7) / 8);
 
-sub format_result {
-    my ($set) = @_;
-    my @ids = sort { $a <=> $b } keys %$set;
-    my $sum = 0;
-    $sum += $_ for @ids;
-    my $top = @ids < 10 ? $#ids : 9;
-    return join(' ', scalar(@ids), $sum, @ids[0 .. $top]) . "\n";
+# Pad every bitset to the same width so C-level string bitwise ops align.
+for my $term (keys %bits) {
+    my $b = $bits{$term};
+    $bits{$term} = $b . "\0" x ($BLEN - length($b)) if length($b) < $BLEN;
+}
+my %small;       # term => packed little-endian uint32 ascending doc ids
+my %small_bits;  # on-demand bitset cache for rare terms (bounded)
+my $small_cache_bytes = 0;
+my $SMALL_CACHE_LIMIT = 96 * 1024 * 1024;
+
+for my $term (keys %post) {
+    $small{$term} = pack('V*', @{$post{$term}});
+}
+%post = ();
+
+# 16-bit lookup tables for count / sum accounting on 32-bit words of the bitset.
+my @POP16 = (0) x 65536;
+my @IDX16 = (0) x 65536;
+my @BITPOS16 = (0) x 65536;
+for my $b (0 .. 15) {
+    $BITPOS16[1 << $b] = $b;
+}
+for my $v (1 .. 65535) {
+    my $lsb = $v & -$v;
+    my $bit = $BITPOS16[$lsb];
+    my $rest = $v ^ $lsb;
+    $POP16[$v] = $POP16[$rest] + 1;
+    $IDX16[$v] = $IDX16[$rest] + $bit;
+}
+sub lsb_pos32 {
+    my ($lsb) = @_;
+    return $lsb > 65535 ? 16 + $BITPOS16[$lsb >> 16] : $BITPOS16[$lsb];
+}
+my $PAD = (4 - ($BLEN & 3)) & 3;
+my $LAST_MASK = ($N & 31) ? ((1 << ($N & 31)) - 1) : 0xffffffff;
+
+sub term_bits {
+    my ($term) = @_;
+    return $bits{$term} if exists $bits{$term};
+    my $packed = $small{$term};
+    return undef unless defined $packed;
+    return $small_bits{$term} if exists $small_bits{$term};
+    my $b = '';
+    vec($b, $_, 1) = 1 for unpack('V*', $packed);
+    $b .= "\0" x ($BLEN - length($b));
+    if ($small_cache_bytes < $SMALL_CACHE_LIMIT) {
+        $small_bits{$term} = $b;
+        $small_cache_bytes += $BLEN;
+    }
+    return $b;
+}
+
+sub format_bits {
+    my ($res) = @_;
+    return "0 0\n" if $res eq "\0" x $BLEN;
+    my @words = unpack('V*', $res . ("\0" x $PAD));
+    $words[-1] &= $LAST_MASK;
+    my ($count, $sum, @top) = (0, 0);
+    for my $i (0 .. $#words) {
+        my $v = $words[$i];
+        next unless $v;
+        my $lo = $v & 0xffff;
+        my $hi = $v >> 16;
+        my $c = $POP16[$lo] + $POP16[$hi];
+        $count += $c;
+        $sum += 32 * $i * $c + $IDX16[$lo] + 16 * $POP16[$hi] + $IDX16[$hi];
+        if (@top < 10) {
+            for my $pair ([$lo, 0], [$hi, 16]) {
+                my ($half, $off) = @$pair;
+                while ($half && @top < 10) {
+                    my $lsb = $half & -$half;
+                    push @top, 32 * $i + $off + $BITPOS16[$lsb];
+                    $half ^= $lsb;
+                }
+                last if @top >= 10;
+            }
+        }
+    }
+    return join(' ', $count, $sum, @top) . "\n";
 }
 
 sub run_bool {
-    my ($words) = @_;
-    my $result = $index{$words->[0]} || {};
+    my ($words, $cache) = @_;
+    my $res = $cache->{$words->[0]} ||= term_bits($words->[0]) // ("\0" x $BLEN);
     my $i = 1;
     while ($i + 1 <= $#$words) {
         my ($op, $term) = ($words->[$i], $words->[$i + 1]);
-        my $postings = $index{$term} || {};
-        my %next;
+        my $b = $cache->{$term} ||= term_bits($term) // ("\0" x $BLEN);
         if ($op eq 'AND') {
-            for my $d (keys %$result) {
-                $next{$d} = 1 if exists $postings->{$d};
-            }
+            $res = $res & $b;
         } elsif ($op eq 'OR') {
-            %next = (%$result, %$postings);
+            $res = $res | $b;
         } elsif ($op eq 'NOT') {
-            for my $d (keys %$result) {
-                $next{$d} = 1 unless exists $postings->{$d};
-            }
+            $res = $res & ~$b;
         } else {
             die "unknown operator $op\n";
         }
-        $result = \%next;
         $i += 2;
     }
-    return $result;
+    return $res;
 }
 
 sub run_phrase {
-    my ($terms) = @_;
+    my ($terms, $cache) = @_;
     my $k = scalar @$terms;
-    my $candidates = $index{$terms->[0]} || {};
+    my $cand = $cache->{$terms->[0]} ||= term_bits($terms->[0]) // ("\0" x $BLEN);
     for my $term (@$terms[1 .. $k - 1]) {
-        my $postings = $index{$term} || {};
-        my %next;
-        for my $d (keys %$candidates) {
-            $next{$d} = 1 if exists $postings->{$d};
-        }
-        $candidates = \%next;
+        my $b = $cache->{$term} ||= term_bits($term) // ("\0" x $BLEN);
+        $cand = $cand & $b;
+        last if $cand eq "\0" x $BLEN;
     }
-    my %hits;
-    for my $d (keys %$candidates) {
-        my @tokens = ($texts[$d] =~ /([a-z0-9]+)/g);
-        for my $i (0 .. $#tokens - $k + 1) {
-            my $ok = 1;
-            for my $j (0 .. $k - 1) {
-                if ($tokens[$i + $j] ne $terms->[$j]) {
-                    $ok = 0;
+    return "\0" x $BLEN if $cand eq "\0" x $BLEN;
+    my @words = unpack('V*', $cand . ("\0" x $PAD));
+    $words[-1] &= $LAST_MASK;
+    my $res = '';
+    for my $i (0 .. $#words) {
+        my $v = $words[$i];
+        next unless $v;
+        while ($v) {
+            my $lsb = $v & -$v;
+            my $d = 32 * $i + lsb_pos32($lsb);
+            my @tokens = ($texts[$d] =~ /([a-z0-9]+)/g);
+            for my $p (0 .. $#tokens - $k + 1) {
+                my $ok = 1;
+                for my $j (0 .. $k - 1) {
+                    if ($tokens[$p + $j] ne $terms->[$j]) {
+                        $ok = 0;
+                        last;
+                    }
+                }
+                if ($ok) {
+                    vec($res, $d, 1) = 1;
                     last;
                 }
             }
-            if ($ok) {
-                $hits{$d} = 1;
-                last;
-            }
+            $v ^= $lsb;
         }
     }
-    return \%hits;
+    return $res . "\0" x ($BLEN - length($res));
 }
 
 open(my $queries, '<', "$data_dir/queries.txt") or die "open queries.txt: $!\n";
@@ -115,14 +209,16 @@ binmode($queries);
 open(my $out, '>', "$out_dir/results.txt") or die "open results.txt: $!\n";
 binmode($out);
 
+my $ZERO = "\0" x $BLEN;
 while (my $line = <$queries>) {
     $line =~ s/\n\z//;
     my ($kind, $rest) = split / /, $line, 2;
+    my %cache;
     if ($kind eq 'BOOL') {
-        print $out format_result(run_bool([split / /, $rest]));
+        print $out format_bits(run_bool([split / /, $rest], \%cache));
     } elsif ($kind eq 'PHRASE') {
         die "bad phrase query\n" unless defined $rest && $rest =~ /\A"(.*)"\z/;
-        print $out format_result(run_phrase([split / /, $1]));
+        print $out format_bits(run_phrase([split / /, $1], \%cache));
     } else {
         die "bad query\n";
     }
