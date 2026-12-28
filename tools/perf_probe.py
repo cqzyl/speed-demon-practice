@@ -144,6 +144,10 @@ def main() -> int:
                 continue
 
         argv, stdin = build_cmd(args.lang, track, data, out)
+        if args.lang == "algol68":
+            # a68g opens an existing channel for its output; the CI gates pre-create
+            # the file with `: > out/<file>` for the same reason.
+            (out / TRACKS[track]["out"]).touch()
         tf = out.parent / f"{args.lang}_{track}_{args.scale}.time"
         if tf.exists():
             tf.unlink()
