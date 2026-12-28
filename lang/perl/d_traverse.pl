@@ -1,6 +1,5 @@
 #!/usr/bin/env perl
-# Track D (Traverse) in stock Perl: forward-star adjacency + per-query Dijkstra
-# with a binary heap and generation-stamped distance array.
+# Track D (Traverse) in stock Perl: bidirectional Dijkstra over forward/reverse CSR.
 # Usage: perl lang/perl/d_traverse.pl <data_dir> <out_dir>
 use strict;
 use warnings;
@@ -12,18 +11,48 @@ open my $gf, '<', "$data_dir/graph.txt" or die "graph.txt: $!";
 my $first = <$gf>;
 defined $first or die "empty graph.txt";
 my ($n, $m) = split ' ', $first;
-my (@head, @to, @wt, @nxt);
-@head = (-1) x $n;
+my (@eu, @ev, @ew);
+my @od = (0) x $n;
+my @id = (0) x $n;
 my $e = 0;
 while (my $line = <$gf>) {
     my ($u, $v, $w) = split ' ', $line;
-    $to[$e]  = $v;
-    $wt[$e]  = $w;
-    $nxt[$e] = $head[$u];
-    $head[$u] = $e;
+    $eu[$e] = $u;
+    $ev[$e] = $v;
+    $ew[$e] = $w;
+    ++$od[$u];
+    ++$id[$v];
     ++$e;
 }
 close $gf;
+
+my (@off, @roff, @cur, @rcur);
+$off[0] = 0;
+$roff[0] = 0;
+$cur[0] = 0;
+$rcur[0] = 0;
+for my $i (0 .. $n - 1) {
+    $off[$i + 1] = $off[$i] + $od[$i];
+    $roff[$i + 1] = $roff[$i] + $id[$i];
+    $cur[$i + 1] = $off[$i + 1];
+    $rcur[$i + 1] = $roff[$i + 1];
+}
+my (@to, @wt, @rto, @rwt);
+$#to = $e - 1;
+$#wt = $e - 1;
+$#rto = $e - 1;
+$#rwt = $e - 1;
+for my $i (0 .. $e - 1) {
+    my ($u, $v, $w) = ($eu[$i], $ev[$i], $ew[$i]);
+    my $p = $cur[$u]++;
+    $to[$p] = $v;
+    $wt[$p] = $w;
+    my $q = $rcur[$v]++;
+    $rto[$q] = $u;
+    $rwt[$q] = $w;
+}
+undef @eu; undef @ev; undef @ew;
+undef @od; undef @id; undef @cur; undef @rcur;
 
 open my $qf, '<', "$data_dir/queries.txt" or die "queries.txt: $!";
 my @queries;
@@ -33,70 +62,103 @@ while (my $line = <$qf>) {
 }
 close $qf;
 
-my (@dist, @seen, @hd, @hu);
+my @sf = (0) x $n;
+my @sb = (0) x $n;
+my (@df, @db);
+my @fd; my @fu;
+my @bd; my @bu;
 my $gen = 0;
 my @ans;
+my $INF = 9_000_000_000_000_000_000;
 
 for my $q (@queries) {
     my ($s, $t) = @$q;
+    if ($s == $t) {
+        push @ans, 0;
+        next;
+    }
     ++$gen;
-    @hd = (0);
-    @hu = ();
-    $seen[$s] = $gen;
-    $dist[$s] = 0;
-    my $hn = 1;
-    # heap push (0, s)
-    $hd[1] = 0;
-    $hu[1] = $s;
-    my $found = -1;
+    @fd = (0); @fu = ();
+    @bd = (0); @bu = ();
+    $sf[$s] = $gen; $df[$s] = 0;
+    $sb[$t] = $gen; $db[$t] = 0;
+    $fd[1] = 0; $fu[1] = $s;
+    $bd[1] = 0; $bu[1] = $t;
+    my ($fn, $bn) = (1, 1);
+    my $best = $INF;
 
-    while ($hn > 0) {
-        my $d = $hd[1];
-        my $u = $hu[1];
-        $hd[1] = $hd[$hn];
-        $hu[1] = $hu[$hn];
-        pop @hd;
-        pop @hu;
-        --$hn;
-        # sift down from root
-        if ($hn > 0) {
+    while ($fn > 0 && $bn > 0) {
+        my $fmin = $fd[1];
+        my $bmin = $bd[1];
+        last if $fmin + $bmin >= $best;
+
+        # Always expand the heap with the smaller minimum; ties go forward.
+        my $forward = ($fmin <= $bmin);
+        my $d = $forward ? $fmin : $bmin;
+        my $u;
+        my $hs = $forward ? \@fd : \@bd;
+        my $us = $forward ? \@fu : \@bu;
+        my $seen = $forward ? \@sf : \@sb;
+        my $dist = $forward ? \@df : \@db;
+        my $other_seen = $forward ? \@sb : \@sf;
+        my $other_dist = $forward ? \@db : \@df;
+        my $starts = $forward ? \@off : \@roff;
+        my $targets = $forward ? \@to : \@rto;
+        my $weights = $forward ? \@wt : \@rwt;
+        my $hn = $forward ? \$fn : \$bn;
+
+        # Pop heap root and sift down.
+        my $hd = $hs;
+        my $hu = $us;
+        $u = $hu->[1];
+        $hd->[1] = $hd->[$$hn];
+        $hu->[1] = $hu->[$$hn];
+        pop @$hd;
+        pop @$hu;
+        --$$hn;
+        if ($$hn > 0) {
             my $i = 1;
             while (1) {
                 my $l = $i * 2;
-                last if $l > $hn;
+                last if $l > $$hn;
                 my $r = $l + 1;
-                my $c = ($r <= $hn && $hd[$r] < $hd[$l]) ? $r : $l;
-                last if $hd[$c] >= $hd[$i];
-                my $td = $hd[$i]; $hd[$i] = $hd[$c]; $hd[$c] = $td;
-                my $tu = $hu[$i]; $hu[$i] = $hu[$c]; $hu[$c] = $tu;
+                my $c = ($r <= $$hn && $hd->[$r] < $hd->[$l]) ? $r : $l;
+                last if $hd->[$c] >= $hd->[$i];
+                my $td = $hd->[$i]; $hd->[$i] = $hd->[$c]; $hd->[$c] = $td;
+                my $tu = $hu->[$i]; $hu->[$i] = $hu->[$c]; $hu->[$c] = $tu;
                 $i = $c;
             }
         }
-        next if ($seen[$u] // 0) != $gen || $d > $dist[$u];
-        if ($u == $t) {
-            $found = $d;
-            last;
+        next if $seen->[$u] == $gen && $d > $dist->[$u];
+        if ($other_seen->[$u] == $gen) {
+            my $cand = $d + $other_dist->[$u];
+            $best = $cand if $cand < $best;
         }
-        for (my $ei = $head[$u]; $ei >= 0; $ei = $nxt[$ei]) {
-            my $v = $to[$ei];
-            my $nd = $d + $wt[$ei];
-            next if ($seen[$v] // 0) == $gen && $nd >= $dist[$v];
-            $seen[$v] = $gen;
-            $dist[$v] = $nd;
-            ++$hn;
-            my $i = $hn;
-            $hd[$i] = $nd;
-            $hu[$i] = $v;
+        my $hi = $starts->[$u + 1];
+        for (my $ei = $starts->[$u]; $ei < $hi; ++$ei) {
+            my $v = $targets->[$ei];
+            my $nd = $d + $weights->[$ei];
+            next if $seen->[$v] == $gen && $nd >= $dist->[$v];
+            $seen->[$v] = $gen;
+            $dist->[$v] = $nd;
+            if ($other_seen->[$v] == $gen) {
+                my $cand = $nd + $other_dist->[$v];
+                $best = $cand if $cand < $best;
+            }
+            my $cnt = ++$$hn;
+            my $i = $cnt;
             while ($i > 1) {
-                my $p = int($i / 2);
-                last if $hd[$p] <= $hd[$i];
-                my $td = $hd[$i]; $hd[$i] = $hd[$p]; $hd[$p] = $td;
-                my $tu = $hu[$i]; $hu[$i] = $hu[$p]; $hu[$p] = $tu;
+                my $p = $i >> 1;
+                last if $hd->[$p] <= $nd;
+                $hd->[$i] = $hd->[$p];
+                $hu->[$i] = $hu->[$p];
                 $i = $p;
             }
+            $hd->[$i] = $nd;
+            $hu->[$i] = $v;
         }
     }
-    push @ans, $found;
+    push @ans, ($best < $INF ? $best : -1);
 }
 
 open my $of, '>', "$out_dir/distances.txt" or die "distances.txt: $!";
