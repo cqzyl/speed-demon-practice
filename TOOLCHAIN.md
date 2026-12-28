@@ -219,6 +219,15 @@ to the official naive reference on seed-1 tiny and seed-1 sample:
   retained). Error-path diagnostics remain. CI **`52131053313` / `a9fc836`
   21/21 PASS**, byte-exact sha256 baselines unchanged.
 
+- **Race-window API push fallback** (`tools/api_push_fallback.py`, mirrored from
+  `speed-demon-ii/race-kit/`): git pushes to `github.com:443` intermittently fail
+  on this host while `api.github.com` remains reachable. `--mode single` performs
+  one atomic Git Data API commit (create tree -> commit -> non-force ref update),
+  so a fallback push still counts as one valid push for fuel/speed. Token comes
+  from `git credential fill` and is never printed; proxy env vars are stripped.
+  Safety guard refuses `cqzyl/speed-demon-2-car` unless `--allow-car --guard-ok`
+  AND UTC >= 2027-01-29 15:00 (Beijing 23:00) pre-race zero-code red line.
+
 ## Next
 
 1. 2027-01-27: reconcile runtimes/rules with the published harness, re-baseline on
