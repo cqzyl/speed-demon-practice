@@ -157,10 +157,13 @@ def main() -> int:
             p = subprocess.run(wrapped, cwd=ROOT, input=stdin, capture_output=True,
                                timeout=args.timeout)
             rc, timed_out = p.returncode, False
-            tail = p.stderr.decode("utf-8", "replace")[-300:]
+            # Some runtimes (notably a68g) write fatal errors to stdout, not stderr.
+            tail = ("[stdout] " + p.stdout.decode("utf-8", "replace")[-300:] +
+                    " [stderr] " + p.stderr.decode("utf-8", "replace")[-300:])
         except subprocess.TimeoutExpired as e:
             rc, timed_out = -9, True
-            tail = (e.stderr or b"").decode("utf-8", "replace")[-300:]
+            tail = ("[stdout] " + (e.stdout or b"").decode("utf-8", "replace")[-300:] +
+                    " [stderr] " + (e.stderr or b"").decode("utf-8", "replace")[-300:])
         py_wall = time.monotonic() - t0
 
         wall = rss_mb = None

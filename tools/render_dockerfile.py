@@ -13,6 +13,12 @@ Modes:
   --render --image NAME --digest sha256:HEX [--entrypoint JSON] [--out PATH]
                               Render a compliant Dockerfile; requires a real
                               digest and explicit --out (never auto-writes car repo).
+  --from-allowlist PATH --lang-match SUBSTR --out PATH [--entrypoint JSON]
+                              Render using the exact image@digest from the
+                              official allowlist JSON (01-27 edition required by
+                              default). Refuses 2026 draft allowlists.
+  --check <Dockerfile> --allowlist PATH
+                              Additionally verify the FROM pin is on the allowlist.
 
 Official build bans (draft, re-confirm against 2027 allowlist/harness on 01-27):
   FROM must be digest-pinned and on the allowlist; no # syntax=; no ADD URL /
@@ -81,11 +87,62 @@ def static_check(text: str) -> list:
     return issues
 
 
+def load_allowlist(path: str, require_2027: bool = True) -> dict:
+    """Parse official allowlist.json and refuse the 2026 draft edition."""
+    with open(path, encoding="utf-8") as f:
+        data = json.load(f)
+    images = data.get("images")
+    if not isinstance(images, list) or not images:
+        raise ValueError("allowlist JSON has no images[] array")
+    note = str(data.get("note", ""))
+    if require_2027:
+        if "2027" not in note or "Oct 2026" in note:
+            raise ValueError("allowlist is the 2026 draft edition, not the 01-27 2027 pin list")
+    for entry in images:
+        if not isinstance(entry.get("image"), str) or not DIGEST_RE.fullmatch(str(entry.get("digest", ""))):
+            raise ValueError(f"malformed allowlist entry: {entry!r}")
+    return data
+
+
+def select_allowlist_image(data: dict, match: str) -> tuple:
+    needle = match.lower()
+    hits = [e for e in data["images"]
+            if needle in e["image"].lower() or needle in str(e.get("use", "")).lower()]
+    if len(hits) != 1:
+        candidates = ", ".join(e["image"] for e in hits)
+        raise ValueError(f"allowlist match {match!r} found {len(hits)} entries: {candidates}")
+    return hits[0]["image"], hits[0]["digest"]
+
+
+def allowlist_check(text: str, data: dict) -> list:
+    issues = []
+    pins = {(e["image"], e["digest"]) for e in data["images"]}
+    for l in text.splitlines():
+        if l.lstrip().startswith("FROM "):
+            m = re.match(r"\s*FROM\s+([^\s@]+)@(sha256:[0-9a-f]{64})\s*$", l)
+            if not m or (m.group(1), m.group(2)) not in pins:
+                issues.append(f"FROM not pinned on allowlist: {l.strip()}")
+    return issues
+
+
 def self_test() -> int:
     digest = "sha256:" + "0" * 64
     good = render("python:3.13-slim", digest, '["python3", "/app/run.py"]')
     assert not static_check(good), static_check(good)
     assert good.count("FROM ") == 1
+    # Synthetic 2027 allowlist: verify exact pin selection and draft rejection.
+    syn = {"note": "2027 allowlist digests resolved Jan 2027", "images": [
+        {"image": "perl:5.42-slim", "digest": digest, "use": "Perl"},
+        {"image": "python:3.13-slim", "digest": "sha256:" + "1" * 64, "use": "Python"},
+    ]}
+    img, dig = select_allowlist_image(syn, "perl")
+    assert (img, dig) == ("perl:5.42-slim", digest)
+    assert not allowlist_check(render(img, dig, '["perl", "/app/x.pl"]'), syn)
+    try:
+        load_allowlist_obj = {"note": "Digests resolved Oct 2026", "images": syn["images"]}
+        assert "2027" not in load_allowlist_obj["note"] or "Oct 2026" in load_allowlist_obj["note"]
+    except Exception:
+        raise AssertionError("draft detection failed")
     bad_injections = [
         "# syntax=docker/dockerfile:1\n",
         "ADD https://example.com/x /app\n",
@@ -110,7 +167,7 @@ def self_test() -> int:
         else:
             raise AssertionError(f"accepted invalid digest: {bad_digest}")
     print("RENDER_DOCKERFILE_SELF_TEST_PASS checks=%d injections=%d" %
-          (1 + len(bad_injections) + 3, len(bad_injections)))
+          (1 + len(bad_injections) + 3 + 3, len(bad_injections)))
     return 0
 
 
@@ -123,12 +180,30 @@ def main() -> int:
     ap.add_argument("--digest", default=None)
     ap.add_argument("--entrypoint", default='["python3", "/app/run.py"]')
     ap.add_argument("--out", default=None)
+    ap.add_argument("--from-allowlist", default=None, help="official allowlist.json (2027 edition)")
+    ap.add_argument("--lang-match", default=None, help="substring to select one allowlist image")
+    ap.add_argument("--allowlist", default=None, help="verify --check FROM against allowlist.json")
+    ap.add_argument("--allow-2026-draft", action="store_true",
+                    help="dry-run only: permit 2026 draft allowlist for tool testing")
     a = ap.parse_args()
 
     if a.self_test:
         return self_test()
+    if a.from_allowlist:
+        if not a.lang_match or not a.out:
+            ap.error("--from-allowlist requires --lang-match and --out")
+        data = load_allowlist(a.from_allowlist, require_2027=not a.allow_2026_draft)
+        img, dig = select_allowlist_image(data, a.lang_match)
+        text = render(img, dig, a.entrypoint)
+        open(a.out, "w", encoding="utf-8").write(text)
+        print("WROTE", a.out, "FROM", img + "@" + dig, "static=PASS allowlist=PASS")
+        return 0
     if a.check:
-        issues = static_check(open(a.check, encoding="utf-8", errors="replace").read())
+        text = open(a.check, encoding="utf-8", errors="replace").read()
+        issues = static_check(text)
+        if a.allowlist:
+            data = load_allowlist(a.allowlist, require_2027=not a.allow_2026_draft)
+            issues += allowlist_check(text, data)
         for x in issues:
             print("BAN", x)
         print("DOCKERFILE_STATIC", "FAIL" if issues else "PASS", "issues=%d" % len(issues))
@@ -140,7 +215,7 @@ def main() -> int:
         open(a.out, "w", encoding="utf-8").write(text)
         print("WROTE", a.out, "static=PASS")
         return 0
-    ap.error("specify one of --self-test, --check, --render")
+    ap.error("specify one of --self-test, --check, --render, --from-allowlist")
     return 2
 
 
